@@ -1,0 +1,56 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the paper below and this repository."
+title: "SCHL / PGSN: Physics-Guided Semi-supervised Siamese Network for relative formation heterogeneity characterization from dipole acoustic logging"
+type: software
+authors:
+  - family-names: "Li"
+    given-names: "Yuhao"
+    affiliation: "School of Electronic Information and Electrical Engineering, Yangtze University, Jingzhou 434023, China"
+    email: "liyuhao2024@163.com"
+  - family-names: "Kong"
+    given-names: "Fantong"
+  - family-names: "Wen"
+    given-names: "Yuyao"
+  - family-names: "Wang"
+    given-names: "Xiongwei"
+  - family-names: "Luo"
+    given-names: "Mingzhang"
+  - family-names: "Hei"
+    given-names: "Chuang"
+contact:
+  - family-names: "Li"
+    given-names: "Yuhao"
+    email: "liyuhao2024@163.com"
+license: CC-BY-NC-ND-4.0
+repository-code: "https://github.com/jingerhuang/SCHL"
+url: "https://github.com/jingerhuang/SCHL"
+keywords:
+  - dipole-acoustic-logging
+  - array-acoustic-full-waveform
+  - formation-heterogeneity
+  - relative-heterogeneity-coefficient
+  - semi-supervised-learning
+  - contrastive-learning
+  - physics-guided-deep-learning
+  - domain-adversarial-learning
+  - hydraulic-fracturing-evaluation
+  - integrated-gradients
+version: "1.0"
+date-released: "2026-09-22"
+preferred-citation:
+  type: article
+  title: "Semi-supervised contrastive learning for formation heterogeneity characterization from dipole acoustic logging"
+  year: 2026
+  authors:
+    - family-names: "Li"
+      given-names: "Yuhao"
+    - family-names: "Kong"
+      given-names: "Fantong"
+    - family-names: "Wen"
+      given-names: "Yuyao"
+    - family-names: "Wang"
+      given-names: "Xiongwei"
+    - family-names: "Luo"
+      given-names: "Mingzhang"
+    - family-names: "Hei"
+      given-names: "Chuang"

@@ -1,0 +1,123 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# PyInstaller
+*.manifest
+*.spec
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py.cover
+.hypothesis/
+.pytest_cache/
+cover/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# Environments
+.env
+.venv
+env/
+venv/
+ENV/
+
+# IDE
+.vscode/
+.idea/
+.spyderproject
+.spyproject
+.ropeproject
+
+# Type checkers
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+.pytype/
+
+# Ruff
+.ruff_cache/
+
+# Temporary files
+tempCodeRunnerFile.py
+
+# ===== SCHL Project Specific =====
+
+# 训练产物（体积大，可重新生成）
+logs/
+models/
+**/outputs/
+*.log
+
+# 图像：支撑图入库；涉密/工作/旧版/未发表图显式忽略
+相关图像/拼合*
+paper_figures/*.png
+fR_depth_curves/*.png
+k_f相关性检验/*.png
+
+# 涉密：现场井原始数据与标注（油田保密协议，禁止公开）
+datas/field/
+datas/preprocess/
+datas/toow/
+datas/simulation/
+现场数据/
+仿真数据/
+calibration/
+well_alias.py
+
+.docx_work/
+~$*
+sim_loo_corr/logs/
+sim_loo_corr/data/
+sim_loo_corr/outputs/
+sim_loo_corr/决策记录与Rebuttal预案.md
+sim_loo_corr/paper_insert.md
+
+# 模型权重与二进制数据
+*.pth
+*.pt
+*.pkl
+*.npz
+*.npy
+*.csv
+*.xtf
+
+# 文本白名单（README/许可证等必须入库）
+!README.md
+!requirements.txt
+!LICENSE
+!CITATION.cff
