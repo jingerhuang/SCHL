@@ -111,3 +111,10 @@ calibration/
 
 # docs scratch
 .docx_work/
+
+# trained weights of the model used in the manuscript
+!pgsn/outputs/
+pgsn/outputs/visualize_train_log.py
+!pgsn/outputs/best_model.pth
+!pgsn/outputs/single_encoder.pth
+!pgsn/outputs/final_config.json

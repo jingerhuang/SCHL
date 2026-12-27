@@ -178,6 +178,20 @@ python figures/k_f_correlation.py                            # k-f correlation a
 
 Training and field evaluation are run with the scripts above on the data under `data/`.
 
+## Trained weights
+
+`pgsn/outputs/` contains the model used in the manuscript:
+
+| File | Content |
+|---|---|
+| `best_model.pth` | full PGSN checkpoint (shared encoder, domain classifier, `TrainConfig`, validation AUPRC) |
+| `single_encoder.pth` | shared encoder extracted from it for single-record inference (`load_single_encoder`) |
+| `final_config.json` | `TrainConfig` of the final run |
+
+They were produced by `pgsn/train.py` with the default configuration and can be loaded
+directly: `load_single_encoder("pgsn/outputs/single_encoder.pth")`. The checkpoint was
+saved by the earlier `v1/` layout and is loaded through `pgsn.compat.load_checkpoint`.
+
 ## Data formats
 
 - **Labeled sample**: `.npy` object array, each item
