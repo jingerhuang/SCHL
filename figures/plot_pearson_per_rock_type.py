@@ -1,11 +1,13 @@
 """
-Pearson 版 k–f 分组图 — 读取 k_f_correlation.py 生成的 correlation_report.csv,
-以与 Spearman 版 (k_f_per_rock_type.png) 相同的风格绘制按岩石 × 流体分组的
-k–f 曲线图, 标注改为 Pearson r。
-字体: Times New Roman, 字号方案与热力图/散点图一致 (基准 9 / 标签 11 / 刻度 9.5),
-子图标题/刻度按大图单元尺寸适配。
+Pearson version of the grouped k–f figure — reads correlation_report.csv produced
+by k_f_correlation.py and draws the rock × fluid grouped k–f curves in the same
+style as the Spearman version (k_f_per_rock_type.png), with the annotation
+changed to Pearson r.
+Font: Times New Roman, font-size scheme matching the heatmap/scatter figures
+(base 9 / labels 11 / ticks 9.5); subplot titles/ticks are adapted to the panel
+size of the large figure.
 
-输出:
+Output:
     k_f_per_rock_type_pearson.png
 """
 
@@ -18,8 +20,8 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-# 期刊风格全局配置 (Times New Roman / 字号统一 / 刻度朝内)
-# 字号方案与 plot_pearson_heatmap.py / plot_shale_oil_waveform_kf.py 一致
+# Global journal-style configuration (Times New Roman / unified font sizes / inward ticks)
+# Font-size scheme matches plot_pearson_heatmap.py / plot_shale_oil_waveform_kf.py
 plt.rcParams.update({
     'font.family': 'serif',
     'font.serif': ['Times New Roman'],
@@ -41,31 +43,31 @@ plt.rcParams.update({
     'axes.unicode_minus': False,
 })
 
-# 确保项目根目录在 path 中
+# Ensure the project root is on sys.path
 _PROJ_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_PROJ_ROOT))
 
 from visualization.palette import SERIES_COLORS
 
-# 输入/输出
+# Input/output
 OUTPUT_DIR = Path(__file__).resolve().parent
 CSV_PATH = OUTPUT_DIR / 'correlation_report.csv'
 
-# 组名解析 (格式: {rock}_{fluid})
+# Group name parsing (format: {rock}_{fluid})
 rock_types = ['泥岩', '煤岩', '玄武岩', '花岗岩', '石灰岩', '砂岩', '白云岩', '页岩']
 fluid_types = ['水', '石油', '天然气', '地层水']
 
-# 英文显示标签 (与热力图一致, Times New Roman 不支持中文)
+# English display labels (same as the heatmap; Times New Roman does not support Chinese)
 rock_labels_en = ['Mudstone', 'Coal', 'Basalt', 'Granite',
                   'Limestone', 'Sandstone', 'Dolomite', 'Shale']
 fluid_labels_en = ['Water', 'Oil', 'Natural Gas', 'Brine']
 
-# K 值列表 (与 k_f_correlation.py 一致, CSV 中 f 值按 k 升序排列)
+# List of k values (same as k_f_correlation.py; f values in the CSV are ordered by ascending k)
 K_VALUES = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
 
 
 def load_report(csv_path: Path) -> dict:
-    """读取 CSV → {group: {'pearson_r', 'pearson_p', 'k_vals', 'f_vals'}}。"""
+    """Read the CSV → {group: {'pearson_r', 'pearson_p', 'k_vals', 'f_vals'}}."""
     data = {}
     with open(csv_path, encoding='utf-8-sig') as f:
         for row in csv.DictReader(f):
@@ -89,7 +91,7 @@ def main():
         for fi, fluid in enumerate(fluid_types):
             ax = axes[ri, fi]
             group_name = f'{rock}_{fluid}'
-            # 英文标题: 与字体匹配, 字号与单元尺寸 (~5×2.75 in) 匹配
+            # English title: matches the font, with a size suited to the panel size (~5×2.75 in)
             group_label = f'{rock_labels_en[ri]}–{fluid_labels_en[fi]}'
 
             if group_name in report:
@@ -103,7 +105,7 @@ def main():
                         markersize=5)
                 ax.fill_between(k_vals, 0, f_vals, alpha=0.15, color=SERIES_COLORS['primary'])
 
-                # 趋势线
+                # Trend line
                 z = np.polyfit(k_vals, f_vals, 1)
                 p = np.poly1d(z)
                 k_line = np.linspace(0, 1, 50)
@@ -130,7 +132,7 @@ def main():
     plt.close(fig)
     print(f'[保存] {out_path}')
 
-    # 汇总统计
+    # Summary statistics
     rs = np.array([c['pearson_r'] for c in report.values()])
     ps = np.array([c['pearson_p'] for c in report.values()])
     print(f'Pearson r 均值: {rs.mean():.4f} ± {rs.std():.4f}')

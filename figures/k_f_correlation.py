@@ -1,21 +1,22 @@
 """
-k-f 相关性检验 — 验证模型输出的非均匀性系数 f 与模拟参数 k 之间的单调关系。
+k-f correlation test — verifies the monotonic relationship between the model's
+output heterogeneity coefficient f and the simulation parameter k.
 
-原理:
-    模拟数据使用 k 参数控制介质非均匀性:
+Principle:
+    The simulation data use the parameter k to control medium heterogeneity:
       σ(x,y) = r · [1−u(x,y)] · |1−u(x,y)|^((1−k)/k)
-    - k→0: 指数→∞, 非均匀性最强
-    - k=1: 指数=0, 完全均匀 (无额外扰动)
-    因此预期: k 越大 → f 越小 (负相关)。
+    - k→0: exponent→∞, strongest heterogeneity
+    - k=1: exponent=0, fully homogeneous (no additional perturbation)
+    Hence we expect: larger k → smaller f (negative correlation).
 
-数据:
-    32 组岩石-流体组合 (8 岩性 × 4 流体), 每组 11 个 k 值 (0.0~1.0)。
-    每个样本为 (8, 400) 的 8 通道声波波形 .npy 文件。
+Data:
+    32 rock-fluid combinations (8 rock types × 4 fluids), each with 11 k values (0.0–1.0).
+    Each sample is an (8, 400) 8-channel acoustic waveform .npy file.
 
-输出:
-    - k_f_curves.png:  每条曲线一个"井"(岩石-流体组合), f 经 min-max 缩放
-    - k_f_heatmap.png: 每组的 k-f Spearman 相关系数热力图
-    - correlation_report.csv: 完整统计表
+Output:
+    - k_f_curves.png:  one "well" (rock-fluid combination) per curve, f min-max scaled
+    - k_f_heatmap.png: heatmap of the k-f Spearman correlation coefficient per group
+    - correlation_report.csv: full statistics table
 """
 
 import os
@@ -32,36 +33,36 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator
 from scipy import stats
 
-# 中文字体支持
+# Chinese font support
 matplotlib.rcParams['font.sans-serif'] = ['Microsoft YaHei', 'SimHei', 'DejaVu Sans']
 matplotlib.rcParams['axes.unicode_minus'] = False
 
-# 确保项目根目录在 path 中
+# Ensure the project root is on sys.path
 _PROJ_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_PROJ_ROOT))
 
 from pgsn.single_signal_model import load_single_encoder
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  配置
+#  Configuration
 # ══════════════════════════════════════════════════════════════════════════════
 
-# 模拟数据目录: 每个子文件夹 = 一个岩石-流体组合, 内含 11 个 k 值 .npy 文件
+# Simulation data directory: each subfolder = one rock-fluid combination, holding 11 .npy files (one per k value)
 SIM_DATA_DIR = _PROJ_ROOT / 'data' / 'preprocess' / 'simulation'
 
-# 单信号模型路径
+# Single-signal model path
 MODEL_PATH = _PROJ_ROOT / 'pgsn' / 'outputs' / 'single_encoder.pth'
 
-# 输出目录 (脚本所在目录)
+# Output directory (the script's own directory)
 OUTPUT_DIR = Path(__file__).resolve().parent
 
-# K 值列表
+# List of k values
 K_VALUES = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
 
-# 推理设备
+# Inference device
 DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
-# 图表配色（统一来自 visualization/palette.py：Okabe-Ito 色盲安全色板）
+# Figure palette (shared from visualization/palette.py: Okabe-Ito colorblind-safe palette)
 try:
     from visualization.palette import qualitative_colors, COLORMAPS, SERIES_COLORS
 except ImportError:
@@ -75,14 +76,14 @@ DIVERGING_CMAP = COLORMAPS['diverging']
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  数据加载
+#  Data loading
 # ══════════════════════════════════════════════════════════════════════════════
 
 def discover_simulation_groups(data_dir: Path) -> dict:
     """
-    扫描 simulation 目录, 返回 {group_name: {k_value: file_path}}。
+    Scan the simulation directory and return {group_name: {k_value: file_path}}.
 
-    每个子文件夹为一个岩石-流体组合 (视为一口"井")。
+    Each subfolder is one rock-fluid combination (treated as a "well").
     """
     groups = {}
     for subdir in sorted(data_dir.iterdir()):
@@ -91,7 +92,7 @@ def discover_simulation_groups(data_dir: Path) -> dict:
         group_name = subdir.name
         k_files = {}
         for k in K_VALUES:
-            # 文件名格式: 泥岩_水_0.3.npy
+            # File name format: 泥岩_水_0.3.npy (i.e. {group_name}_{k}.npy)
             pattern = f'{group_name}_{k}.npy'
             file_path = subdir / pattern
             if file_path.exists():
@@ -104,21 +105,21 @@ def discover_simulation_groups(data_dir: Path) -> dict:
 
 
 def load_waveform(file_path: Path) -> np.ndarray:
-    """加载单个 .npy 波形文件 → (8, 400) float32。"""
+    """Load a single .npy waveform file → (8, 400) float32."""
     data = np.load(file_path)
-    # 确保形状正确
+    # Ensure the shape is correct
     if data.ndim == 1:
         data = data.reshape(8, -1)
     return data.astype(np.float32)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  模型推理
+#  Model inference
 # ══════════════════════════════════════════════════════════════════════════════
 
 def run_inference(model, groups: dict) -> dict:
     """
-    对所有样本运行单信号模型推理。
+    Run single-signal model inference on all samples.
 
     Returns:
         {group_name: {k: f_value}}, f = exp(log_f) > 0
@@ -144,12 +145,13 @@ def run_inference(model, groups: dict) -> dict:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  缩放
+#  Scaling
 # ══════════════════════════════════════════════════════════════════════════════
 
 def scale_per_group(results: dict, method: str = 'none') -> dict:
     """
-    对每个"井"的 f 值进行缩放，消除绝对量级差异，聚焦 k-f 趋势。
+    Scale the f values of each "well" to remove absolute magnitude differences and
+    focus on the k-f trend.
 
     Args:
         results: {group: {k: f}}
@@ -186,12 +188,13 @@ def scale_per_group(results: dict, method: str = 'none') -> dict:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  相关性计算
+#  Correlation computation
 # ══════════════════════════════════════════════════════════════════════════════
 
 def compute_correlations(results: dict) -> dict:
     """
-    对每个"井"计算 k 与 f 的 Spearman 和 Pearson 相关系数。
+    Compute the Spearman and Pearson correlation coefficients between k and f for
+    each "well".
 
     Returns:
         {group_name: {'spearman_r': float, 'spearman_p': float,
@@ -218,14 +221,15 @@ def compute_correlations(results: dict) -> dict:
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  可视化
+#  Visualization
 # ══════════════════════════════════════════════════════════════════════════════
 
 def plot_k_f_curves(scaled_results: dict, corr_results: dict):
     """
-    主图: 归一化到 [0,1] 后按岩石类型分组展示，突出相关性形状。
-    左图: 8 个子图 (每个岩石类型一个)，每个子图 4 条流体曲线。
-    右图: 热力图摘要 Spearman rho。
+    Main figure: after normalizing to [0,1], show curves grouped by rock type to
+    highlight the shape of the correlation.
+    Left: 8 subplots (one per rock type), each with 4 fluid curves.
+    Right: heatmap summarizing the Spearman rho.
     """
     rock_types = ['泥岩', '煤岩', '玄武岩', '花岗岩', '石灰岩', '砂岩', '白云岩', '页岩']
     fluid_types = ['水', '石油', '天然气', '地层水']
@@ -234,7 +238,7 @@ def plot_k_f_curves(scaled_results: dict, corr_results: dict):
 
     fig = plt.figure(figsize=(18, 10))
 
-    # ── 左区: 8 子图 (2 列 x 4 行) ──
+    # ── Left region: 8 subplots (2 columns x 4 rows) ──
     gs_left = fig.add_gridspec(4, 2, left=0.06, right=0.58, top=0.94, bottom=0.06,
                                hspace=0.35, wspace=0.25)
 
@@ -250,7 +254,7 @@ def plot_k_f_curves(scaled_results: dict, corr_results: dict):
             k_f = scaled_results[group_name]
             k_vals = sorted(k_f.keys())
             f_vals = np.array([k_f[k] for k in k_vals])
-            # 归一化到 [0, 1]
+            # Normalize to [0, 1]
             fmin, fmax = f_vals.min(), f_vals.max()
             if fmax - fmin > 1e-12:
                 f_norm = (f_vals - fmin) / (fmax - fmin)
@@ -271,7 +275,7 @@ def plot_k_f_curves(scaled_results: dict, corr_results: dict):
         ax.grid(True, alpha=0.25, linestyle='--')
         ax.legend(fontsize=7.5, loc='lower right', framealpha=0.8)
 
-    # ── 右区: 热力图摘要 ──
+    # ── Right region: heatmap summary ──
     gs_right = fig.add_gridspec(1, 1, left=0.64, right=0.96, top=0.55, bottom=0.18)
     ax_heat = fig.add_subplot(gs_right[0])
 
@@ -306,7 +310,7 @@ def plot_k_f_curves(scaled_results: dict, corr_results: dict):
     cbar = plt.colorbar(im, ax=ax_heat, shrink=0.8, pad=0.02)
     cbar.ax.tick_params(labelsize=9)
 
-    # ── 右区底部: 图例说明 ──
+    # ── Bottom of right region: legend ──
     ax_legend = fig.add_axes([0.64, 0.04, 0.30, 0.10])
     ax_legend.axis('off')
     legend_lines = []
@@ -341,16 +345,16 @@ def plot_correlation_heatmap(corr_results: dict):
                       'Limestone', 'Sandstone', 'Dolomite', 'Shale']
     fluid_labels_en = ['Water', 'Oil', 'Natural Gas', 'Brine']
 
-    # 构建热力图矩阵
+    # Build the heatmap matrix
     heatmap = np.full((len(rock_types), len(fluid_types)), np.nan)
     annot = [['' for _ in fluid_types] for _ in rock_types]
 
     for group_name, corr in corr_results.items():
-        # 从组名中解析岩石和流体 (格式: {rock}_{fluid})
+        # Parse rock and fluid from the group name (format: {rock}_{fluid})
         for rock in rock_types:
             if group_name.startswith(rock):
                 ri = rock_types.index(rock)
-                # 精确提取流体名: 去掉岩石前缀和后面的下划线
+                # Extract the fluid name exactly: strip the rock prefix and the trailing underscore
                 fluid_part = group_name[len(rock):].lstrip('_')
                 if fluid_part in fluid_types:
                     fi = fluid_types.index(fluid_part)
@@ -364,7 +368,7 @@ def plot_correlation_heatmap(corr_results: dict):
     fig, ax = plt.subplots(figsize=(8, 7))
     im = ax.imshow(heatmap, cmap=DIVERGING_CMAP, vmin=-1, vmax=1, aspect='auto')
 
-    # 标注
+    # Annotations
     for i in range(len(rock_types)):
         for j in range(len(fluid_types)):
             if not np.isnan(heatmap[i, j]):
@@ -396,7 +400,7 @@ def plot_correlation_heatmap(corr_results: dict):
 
 def plot_per_rock_type(scaled_results: dict, corr_results: dict):
     """
-    按岩石类型分组子图: 每行一种岩石, 4 列 = 4 种流体。
+    Subplots grouped by rock type: one rock type per row, 4 columns = 4 fluids.
     """
     rock_types = ['泥岩', '煤岩', '玄武岩', '花岗岩', '石灰岩', '砂岩', '白云岩', '页岩']
     fluid_types = ['水', '石油', '天然气', '地层水']
@@ -420,7 +424,7 @@ def plot_per_rock_type(scaled_results: dict, corr_results: dict):
                         markersize=5)
                 ax.fill_between(k_vals, 0, f_vals, alpha=0.15, color=SERIES_COLORS['primary'])
 
-                # 趋势线
+                # Trend line
                 z = np.polyfit(k_vals, f_vals, 1)
                 p = np.poly1d(z)
                 k_line = np.linspace(0, 1, 50)
@@ -452,17 +456,17 @@ def plot_per_rock_type(scaled_results: dict, corr_results: dict):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  CSV 报告
+#  CSV report
 # ══════════════════════════════════════════════════════════════════════════════
 
 def save_report(corr_results: dict, scaled_results: dict, raw_results: dict):
-    """保存完整的相关性分析报告到 CSV。"""
+    """Save the full correlation analysis report to CSV."""
     import csv
 
     out_path = OUTPUT_DIR / 'correlation_report.csv'
     rows = []
 
-    # 按岩石类型排序
+    # Sort by rock type
     rock_order = ['泥岩', '煤岩', '玄武岩', '花岗岩', '石灰岩', '砂岩', '白云岩', '页岩']
 
     def sort_key(name):
@@ -500,11 +504,11 @@ def save_report(corr_results: dict, scaled_results: dict, raw_results: dict):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  汇总统计
+#  Summary statistics
 # ══════════════════════════════════════════════════════════════════════════════
 
 def print_summary(corr_results: dict, raw_results: dict):
-    """打印汇总统计信息。"""
+    """Print summary statistics."""
     spear_rs = [c['spearman_r'] for c in corr_results.values()]
     pear_rs = [c['pearson_r'] for c in corr_results.values()]
     spear_ps = [c['spearman_p'] for c in corr_results.values()]
@@ -524,7 +528,7 @@ def print_summary(corr_results: dict, raw_results: dict):
     print(f'  Spearman ρ 范围:    [{np.min(spear_rs):.4f}, {np.max(spear_rs):.4f}]')
     print(f'  Pearson r 均值:     {np.mean(pear_rs):.4f} ± {np.std(pear_rs):.4f}')
 
-    # 按岩石类型分组统计
+    # Per rock type statistics
     print('\n  按岩石类型:')
     rock_map = defaultdict(list)
     for group_name, corr in corr_results.items():
@@ -538,11 +542,11 @@ def print_summary(corr_results: dict, raw_results: dict):
         if vals:
             print(f'    {rock:6s}: ρ = {np.mean(vals):.4f} ± {np.std(vals):.4f}  (n={len(vals)})')
 
-    # 预期负相关: k↑ → f↓ → ρ应为负
-    # 最强 = 最负 (最符合预期); 最弱 = 最接近0 或 正相关 (不符合预期)
-    most_negative = min(corr_results.items(), key=lambda x: x[1]['spearman_r'])  # 最负
-    most_positive = max(corr_results.items(), key=lambda x: x[1]['spearman_r'])  # 最正
-    closest_zero = min(corr_results.items(), key=lambda x: abs(x[1]['spearman_r']))  # 最接近0
+    # Expected negative correlation: k↑ → f↓ → ρ should be negative
+    # Strongest = most negative (best matches expectation); weakest = closest to 0 or positive (does not match expectation)
+    most_negative = min(corr_results.items(), key=lambda x: x[1]['spearman_r'])  # most negative
+    most_positive = max(corr_results.items(), key=lambda x: x[1]['spearman_r'])  # most positive
+    closest_zero = min(corr_results.items(), key=lambda x: abs(x[1]['spearman_r']))  # closest to zero
     print(f'\n  最强负相关(符合预期): {most_negative[0]} (ρ = {most_negative[1]["spearman_r"]:.4f})')
     print(f'  最强正相关(违反预期): {most_positive[0]} (ρ = {most_positive[1]["spearman_r"]:.4f})')
     print(f'  最弱相关(近零):        {closest_zero[0]} (ρ = {closest_zero[1]["spearman_r"]:.4f})')
@@ -550,7 +554,7 @@ def print_summary(corr_results: dict, raw_results: dict):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  主流程
+#  Main pipeline
 # ══════════════════════════════════════════════════════════════════════════════
 
 def main():
@@ -561,35 +565,35 @@ def main():
     print(f'数据目录: {SIM_DATA_DIR}')
     print(f'模型路径: {MODEL_PATH}')
 
-    # ---- 1. 加载模型 ----
+    # ---- 1. Load the model ----
     print('\n[1/5] 加载单信号模型...')
     model = load_single_encoder(str(MODEL_PATH), device=DEVICE)
     print(f'  编码器维度: {model.encoder_dim}')
 
-    # ---- 2. 发现数据 ----
+    # ---- 2. Discover the data ----
     print('\n[2/5] 扫描模拟数据...')
     groups = discover_simulation_groups(SIM_DATA_DIR)
     print(f'  发现 {len(groups)} 组岩石-流体组合')
     for name in sorted(groups.keys()):
         print(f'    {name}: {len(groups[name])} 个 k 值')
 
-    # ---- 3. 推理 ----
+    # ---- 3. Inference ----
     print('\n[3/5] 模型推理...')
     raw_results = run_inference(model, groups)
 
-    # ---- 4. 缩放 ----
+    # ---- 4. Scaling ----
     print('\n[4/5] 缩放 & 计算相关性...')
     scaled_results = scale_per_group(raw_results, method='none')
     corr_results = compute_correlations(raw_results)
 
-    # ---- 5. 输出 ----
+    # ---- 5. Output ----
     print('\n[5/5] 生成图表和报告...')
     plot_k_f_curves(scaled_results, corr_results)
     plot_correlation_heatmap(corr_results)
     plot_per_rock_type(scaled_results, corr_results)
     save_report(corr_results, scaled_results, raw_results)
 
-    # ---- 汇总 ----
+    # ---- Summary ----
     print_summary(corr_results, raw_results)
 
     print(f'\n所有输出已保存至: {OUTPUT_DIR}')

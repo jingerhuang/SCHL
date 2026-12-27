@@ -11,13 +11,13 @@ sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 from seismic.seismic_class import seismicData
 
 def resize_1d_array(arr, new_x_res):
-    # 获取原始数组的尺寸
+    # Get the size of the original array
     original_x_res = len(arr)
     
-    # 创建原始坐标网格
+    # Create the original coordinate grid
     x_original = np.linspace(0, 1, original_x_res)
     
-    # 创建新的坐标网格
+    # Create the new coordinate grid
     x_new = np.linspace(0, 1, new_x_res)
     interpolator = interp1d(x_original, arr)
     new_arr = interpolator(x_new)
@@ -27,30 +27,30 @@ class SDClass:
     def __init__(self, path):
         allDatas = pd.read_csv(path)
         
-        # 获取原始时间轴和数据
-        time_original = allDatas.iloc[:, 0].values  # 第一列是时间
+        # Get the original time axis and data
+        time_original = allDatas.iloc[:, 0].values  # The first column is time
         
-        # 计算原始总时长（动态计算，不硬编码）
+        # Compute the original total duration (dynamically, not hard-coded)
         original_duration = time_original[-1] - time_original[0]
 
-        # 计算后总编码长度
+        # Compute the total encoded length after scaling
         target_len = 400
         target_time = 0.0144
         Scaling_size = int(original_duration * target_len / target_time)
 
-        # 初始化输出数据 8x400
+        # Initialize the output data 8x400
         outData = np.zeros((8, 400))
         
-        # 对每个接收器进行插值重采样
+        # Interpolate and resample for each receiver
         for i in range(8):
-            data = allDatas.iloc[:, i+1].values  # 第i+1列是第i个接收器数据
+            data = allDatas.iloc[:, i+1].values  # Column i+1 holds the data of receiver i
             scaling_data = resize_1d_array(data, Scaling_size)
             if Scaling_size > target_len:
                 outData[i, :] = scaling_data[:target_len]
             else:
                 outData[i, :Scaling_size] = scaling_data
 
-        # 归一化
+        # Normalize
         max_val = np.max(np.abs(outData))
         if max_val > 0:
             outData = outData / max_val

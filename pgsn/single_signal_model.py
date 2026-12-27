@@ -1,17 +1,17 @@
 """
-单信号编码器 — 从训练好的 PhysicsGuidedSiameseNet 中提取 SharedEncoder，
-作为独立模型用于: 输入单条 8 通道波形 → 输出非均匀性系数 f。
+Single-signal encoder — extract the SharedEncoder from a trained PhysicsGuidedSiameseNet,
+used as a standalone model: input a single 8-channel waveform → output the heterogeneity coefficient f.
 
-提取原理:
-    PhysicsGuidedSiameseNet.sharedEncoder 是一个 SharedEncoder 实例，
-    接收 (B, 8, 400) 输入，输出 (B, 1) log_f。
-    f = exp(log_f) 为正值非均匀性系数，值越大表示地层非均匀性越强。
+Extraction principle:
+    PhysicsGuidedSiameseNet.sharedEncoder is a SharedEncoder instance,
+    accepting (B, 8, 400) input and outputting (B, 1) log_f.
+    f = exp(log_f) is the positive heterogeneity coefficient; larger values indicate stronger formation heterogeneity.
 
-使用方式:
-    # 1) 从完整 checkpoint 提取并保存单信号模型
+Usage:
+    # 1) Extract from the full checkpoint and save the single-signal model
     python pgsn/single_signal_model.py --checkpoint pgsn/outputs/best_model.pth --output pgsn/outputs/single_encoder.pth
 
-    # 2) 在代码中加载使用
+    # 2) Load and use in code
     from pgsn.single_signal_model import load_single_encoder
     model = load_single_encoder('pgsn/outputs/single_encoder.pth', device='cuda')
     f_values = model.get_f(waveforms)  # waveforms: (N, 8, 400)
@@ -26,9 +26,9 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-# 确保 pgsn/ 自身可导入 (模型组件定义在此)
+# Ensure pgsn/ itself is importable (model components are defined here)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-# 确保项目根目录可导入 (checkpoint pickle 引用了 pgsn.model 等)
+# Ensure the project root is importable (checkpoint pickle references pgsn.model etc.)
 _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
@@ -38,19 +38,19 @@ from pgsn.compat import load_checkpoint
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  单信号编码器 — 等同于 SharedEncoder 的独立封装
+#  Single-signal encoder — standalone wrapper equivalent to SharedEncoder
 # ═══════════════════════════════════════════════════════════════════
 
 class SingleSignalEncoder(nn.Module):
     """
-    单信号非均匀性编码器。
+    Single-signal heterogeneity encoder.
 
-    从 PhysicsGuidedSiameseNet 中拆分得到，接收单个 8 通道偶极声波波形，
-    输出对数非均匀性系数 log_f ∈ (−∞, +∞)。
+    Split out from PhysicsGuidedSiameseNet; accepts a single 8-channel dipole sonic waveform,
+    outputs the log heterogeneity coefficient log_f ∈ (−∞, +∞).
 
-    正向传播:
+    Forward pass:
         waveform (B, 8, 400)
-          → PhysicsExtractor (56 通道物理特征)
+          → PhysicsExtractor (56-channel physical features)
           → CNN Stem + PositionEmbedding
           → N × HybridEncoderBlock (CNN + MHA + SwiGLU)
           → AdaptiveFusionPool
@@ -58,22 +58,22 @@ class SingleSignalEncoder(nn.Module):
           → ScalarHead
           → log_f (B, 1)
 
-    物理意义:
-        f = exp(log_f) > 0 — 非均匀性系数
-        f 越大，表示地层中裂缝/孔洞等非均匀体越多、非均匀性越强。
+    Physical meaning:
+        f = exp(log_f) > 0 — heterogeneity coefficient
+        Larger f means more heterogeneous bodies (fractures/vugs, etc.) in the formation and stronger heterogeneity.
     """
 
     def __init__(self, encoder: SharedEncoder):
         super().__init__()
         self.encoder = encoder
-        # 缓存，避免每次读取
+        # Cache to avoid recomputing on every access
         self._encoder_dim = None
         self._signal_length = None
 
     @property
     def encoder_dim(self) -> int:
         if self._encoder_dim is None:
-            # 从 scalar_head 第一层推断
+            # Infer from the first layer of scalar_head
             self._encoder_dim = self.encoder.scalar_head[0].in_features
         return self._encoder_dim
 
@@ -86,23 +86,23 @@ class SingleSignalEncoder(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
         Args:
-            x: (B, 8, L) 单条 8 通道波形 (L 通常为 400)
+            x: (B, 8, L) single 8-channel waveform (L is usually 400)
 
         Returns:
-            log_f: (B, 1) 对数非均匀性系数
+            log_f: (B, 1) log heterogeneity coefficient
         """
         return self.encoder(x)
 
     @torch.no_grad()
     def get_f(self, x: torch.Tensor) -> torch.Tensor:
         """
-        获取非均匀性系数 f = exp(log_f)。
+        Get the heterogeneity coefficient f = exp(log_f).
 
         Args:
             x: (B, 8, L)
 
         Returns:
-            f: (B, 1) 正值，非均匀性系数
+            f: (B, 1) positive heterogeneity coefficient
         """
         self.eval()
         log_f = self.encoder(x)
@@ -110,14 +110,14 @@ class SingleSignalEncoder(nn.Module):
 
     @torch.no_grad()
     def get_log_f(self, x: torch.Tensor) -> torch.Tensor:
-        """获取 log_f。"""
+        """Get log_f."""
         self.eval()
         return self.encoder(x)
 
     @torch.no_grad()
     def get_features(self, x: torch.Tensor) -> torch.Tensor:
         """
-        获取编码器池化特征 (用于 t-SNE 可视化等)。
+        Get the encoder's pooled features (for t-SNE visualization, etc.).
 
         Args:
             x: (B, 8, L)
@@ -132,14 +132,14 @@ class SingleSignalEncoder(nn.Module):
     @torch.no_grad()
     def predict_batch(self, x: torch.Tensor, batch_size: int = 256) -> np.ndarray:
         """
-        批量推理，返回 numpy 数组。
+        Batch inference, returning a numpy array.
 
         Args:
-            x: (N, 8, L) 或 (8, L) 单个波形
-            batch_size: 推理批大小
+            x: (N, 8, L) or (8, L) single waveform
+            batch_size: inference batch size
 
         Returns:
-            f_np: (N,) 非均匀性系数
+            f_np: (N,) heterogeneity coefficients
         """
         self.eval()
         if x.dim() == 2:
@@ -156,7 +156,7 @@ class SingleSignalEncoder(nn.Module):
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  提取 / 加载函数
+#  Extraction / loading functions
 # ═══════════════════════════════════════════════════════════════════
 
 def extract_encoder_from_checkpoint(
@@ -164,22 +164,22 @@ def extract_encoder_from_checkpoint(
     device: torch.device = None,
 ) -> SingleSignalEncoder:
     """
-    从完整模型 checkpoint 中提取 SharedEncoder。
+    Extract the SharedEncoder from a full-model checkpoint.
 
     Args:
-        checkpoint_path: best_model.pth 路径
-        device: 目标设备 (None = 自动选择)
+        checkpoint_path: path to best_model.pth
+        device: target device (None = choose automatically)
 
     Returns:
-        SingleSignalEncoder (eval 模式)
+        SingleSignalEncoder (eval mode)
     """
     if device is None:
         device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
-    # 1. 加载 checkpoint
+    # 1. Load checkpoint
     ckpt = load_checkpoint(checkpoint_path, device=device)
 
-    # 2. 从保存的 config 重建模型结构参数
+    # 2. Rebuild model architecture parameters from the saved config
     saved_config = ckpt.get('config', {})
     if isinstance(saved_config, dict):
         config_dict = saved_config
@@ -200,7 +200,7 @@ def extract_encoder_from_checkpoint(
 
     print(f'[提取] 编码器参数: {encoder_kwargs}')
 
-    # 3. 创建完整模型，再取出 SharedEncoder
+    # 3. Create the full model, then take out SharedEncoder
     full_model = PhysicsGuidedSiameseNet(
         encoder_dim=encoder_kwargs['encoder_dim'],
         num_heads=encoder_kwargs['num_heads'],
@@ -212,7 +212,7 @@ def extract_encoder_from_checkpoint(
         num_encoder_blocks=encoder_kwargs['num_blocks'],
     )
 
-    # 4. 提取 sharedEncoder 的权重
+    # 4. Extract the sharedEncoder weights
     full_state = ckpt['model_state_dict']
     encoder_state = {}
     prefix = 'sharedEncoder.'
@@ -220,15 +220,15 @@ def extract_encoder_from_checkpoint(
         if key.startswith(prefix):
             encoder_state[key[len(prefix):]] = value
 
-    # 5. 加载到 standalone encoder
+    # 5. Load into the standalone encoder
     full_model.sharedEncoder.load_state_dict(encoder_state, strict=True)
     full_model.sharedEncoder.to(device)
     full_model.sharedEncoder.eval()
 
-    # 6. 深拷贝，断开与 full_model 的联系
+    # 6. Deep-copy to detach from full_model
     import copy
     standalone_encoder = copy.deepcopy(full_model.sharedEncoder)
-    del full_model  # 释放完整模型的显存
+    del full_model  # free the full model's GPU memory
 
     n_params = sum(p.numel() for p in standalone_encoder.parameters())
     print(f'[提取] 成功! 单信号编码器参数: {n_params:,}')
@@ -244,16 +244,16 @@ def extract_and_save(
     device: torch.device = None,
 ):
     """
-    从 checkpoint 提取单信号编码器并保存为独立文件。
+    Extract the single-signal encoder from a checkpoint and save it as a standalone file.
 
     Args:
-        checkpoint_path: 完整模型 checkpoint
-        output_path: 输出路径
-        device: 目标设备
+        checkpoint_path: full-model checkpoint
+        output_path: output path
+        device: target device
     """
     wrapper = extract_encoder_from_checkpoint(checkpoint_path, device)
 
-    # 保存 standalone encoder 的 state_dict + 元信息
+    # Save the standalone encoder's state_dict + metadata
     save_dict = {
         'model_state_dict': wrapper.encoder.state_dict(),
         'encoder_dim': wrapper.encoder_dim,
@@ -273,36 +273,36 @@ def load_single_encoder(
     device: torch.device = None,
 ) -> SingleSignalEncoder:
     """
-    加载已保存的单信号编码器。
+    Load a saved single-signal encoder.
 
-    支持两种格式:
-      - 独立的 single_encoder.pth (由 extract_and_save 保存)
-      - 完整的 best_model.pth (自动提取 sharedEncoder)
+    Supports two formats:
+      - standalone single_encoder.pth (saved by extract_and_save)
+      - full best_model.pth (automatically extracts sharedEncoder)
 
     Args:
-        model_path: 模型文件路径
-        device: 目标设备
+        model_path: model file path
+        device: target device
 
     Returns:
-        SingleSignalEncoder (eval 模式)
+        SingleSignalEncoder (eval mode)
     """
     if device is None:
         device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
     ckpt = load_checkpoint(model_path, device=device)
 
-    # 检测格式: 完整 checkpoint 的 state_dict 键以 "sharedEncoder." 开头
+    # Detect format: a full checkpoint's state_dict keys start with "sharedEncoder."
     _sd = ckpt.get('model_state_dict', {})
     if any(isinstance(k, str) and k.startswith('sharedEncoder.') for k in _sd):
-        # 完整 checkpoint → 提取
+        # Full checkpoint → extract
         print('[加载] 检测到完整模型 checkpoint，自动提取共享编码器...')
         return extract_encoder_from_checkpoint(model_path, device)
 
-    # 独立的 single_encoder 格式
+    # Standalone single_encoder format
     encoder_dim = ckpt.get('encoder_dim', 96)
     signal_length = ckpt.get('signal_length', 400)
 
-    # 推断 num_blocks (从 state_dict 中 encoder_blocks 的数量)
+    # Infer num_blocks (from the number of encoder_blocks in state_dict)
     state = ckpt['model_state_dict']
     max_block_idx = -1
     for key in state:
@@ -315,7 +315,7 @@ def load_single_encoder(
 
     encoder = SharedEncoder(
         encoder_dim=encoder_dim,
-        num_heads=4,  # 安全默认值 (checkpoint 中由 state_dict 实际值覆盖)
+        num_heads=4,  # Safe default (overridden by actual values from state_dict in the checkpoint)
         dropout_rate=0.1,
         channel_reduction=4,
         scalar_intermediate=32,
@@ -359,7 +359,7 @@ def main():
 
     if args.test:
         print('\n[自测] 运行推理测试...')
-        # 随机波形
+        # Random waveform
         test_wave = torch.randn(4, 8, 400)
         if device and device.type == 'cuda':
             test_wave = test_wave.cuda()

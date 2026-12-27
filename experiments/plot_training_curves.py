@@ -25,7 +25,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-# 统一全局配色（单一来源：visualization/palette.py）
+# Unified global palette (single source: visualization/palette.py)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from visualization.palette import METHOD_COLORS as COLORS
 

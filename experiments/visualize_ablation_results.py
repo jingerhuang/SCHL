@@ -30,7 +30,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.patheffects import withStroke
 
-# 统一全局配色（单一来源：visualization/palette.py）
+# Unified global palette (single source: visualization/palette.py)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 from visualization.palette import METHOD_COLORS as COLORS
 from visualization.palette import RANDOM_BASELINE_COLOR

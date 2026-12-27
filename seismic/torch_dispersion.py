@@ -1,43 +1,43 @@
 """
-PyTorch 实现的频散 (Frequency-Slowness Coherence) 计算管道
-利用矩阵并行计算替代双重 for 循环，支持间隔采样降低计算量
+PyTorch implementation of the dispersion (Frequency-Slowness Coherence) computation pipeline
+Uses matrix-parallel computation instead of double for loops; supports strided sampling to reduce computation
 
-管道模式: STC 粗定慢度范围 + 峰值频率定频率范围 → 单遍精算
-输入固定: N 接收器 × M 时域采样, dt=3.6e-5 s, 间距=0.1524 m
+Pipeline mode: coarse STC determines the slowness range + peak frequency determines the frequency range → single-pass fine computation
+Fixed input: N receivers × M time samples, dt=3.6e-5 s, spacing=0.1524 m
 """
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import numpy as np
 
-# ---- 固定物理参数 ----
+# ---- Fixed physical parameters ----
 _NUM_SAMPLES = 400
 _TIME_STEP = 0.000036           # dt (s)
-_SENSOR_SPACING = 0.1524        # 传感器间距 (m)
+_SENSOR_SPACING = 0.1524        # sensor spacing (m)
 
-# ---- 两遍扫描固定参数（保留向后兼容）----
-_TWO_PASS_V_MIN = 400           # 粗扫速度下限 (m/s)
-_TWO_PASS_V_MAX = 7000          # 粗扫速度上限 (m/s)
-_TWO_PASS_COARSE_S_RES = 200    # 粗扫慢度分辨率
-_TWO_PASS_COARSE_W_RES = 128    # 粗扫频率分辨率
-_TWO_PASS_FINE_S_RES = 600      # 精扫慢度分辨率
-_TWO_PASS_FINE_W_RES = 512      # 精扫频率分辨率
-_TWO_PASS_THRESHOLD_RATIO = 0.7 # 信号检测阈值比例
-_TWO_PASS_MARGIN_RATIO = 0.1    # 信号范围外扩比例
-_TWO_PASS_W_MAX = 10000.0       # 频率上限 (Hz)
+# ---- Fixed parameters for two-pass scan (kept for backward compatibility)----
+_TWO_PASS_V_MIN = 400           # coarse-scan minimum velocity (m/s)
+_TWO_PASS_V_MAX = 7000          # coarse-scan maximum velocity (m/s)
+_TWO_PASS_COARSE_S_RES = 200    # coarse-scan slowness resolution
+_TWO_PASS_COARSE_W_RES = 128    # coarse-scan frequency resolution
+_TWO_PASS_FINE_S_RES = 600      # fine-scan slowness resolution
+_TWO_PASS_FINE_W_RES = 512      # fine-scan frequency resolution
+_TWO_PASS_THRESHOLD_RATIO = 0.7 # signal detection threshold ratio
+_TWO_PASS_MARGIN_RATIO = 0.1    # signal range margin ratio
+_TWO_PASS_W_MAX = 10000.0       # upper frequency limit (Hz)
 
-# ---- 管道路径默认输出尺寸 ----
-_DS_OUTPUT_SLOWNESS_POINTS = 50  # 慢度轴固定输出点数
-_DS_OUTPUT_FREQ_POINTS = 50      # 频率轴固定输出点数
+# ---- Default output size for the pipeline path ----
+_DS_OUTPUT_SLOWNESS_POINTS = 50  # fixed number of output points on the slowness axis
+_DS_OUTPUT_FREQ_POINTS = 50      # fixed number of output points on the frequency axis
 
-# ---- STC 粗定位常量（用于管道内粗略定位慢度范围）----
-_STC_S_SCALE = 10000.0           # 慢度缩放因子（与 torch_stc._S_SCALE 一致）
-_STC_COARSE_V_POINTS = 50        # 粗定位 STC 速度轴点数
-_STC_COARSE_T_STARTS = 50        # 粗定位 STC 时间轴点数
+# ---- Coarse STC constants (used inside the pipeline for coarse slowness-range localization)----
+_STC_S_SCALE = 10000.0           # slowness scale factor (consistent with torch_stc._S_SCALE)
+_STC_COARSE_V_POINTS = 50        # number of points on the coarse-STC velocity axis
+_STC_COARSE_T_STARTS = 50        # number of points on the coarse-STC time axis
 
 
 def _prepare_data(data, device=None):
-    """准备数据：numpy/tensor → float64 tensor on target device"""
+    """Prepare data: numpy/tensor → float64 tensor on target device"""
     if device is None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if isinstance(data, np.ndarray):
@@ -53,29 +53,29 @@ def _calc_dispersion_core(data, s_resolution, w_resolution,
                           s_min, s_max, w_min, w_max,
                           dt=_TIME_STEP, d=_SENSOR_SPACING):
     """
-    频散核心计算：单遍扫描，在给定范围内做 FFT → 矩阵并行相干计算
+    Dispersion core computation: single-pass scan, FFT within the given range → matrix-parallel coherence computation
 
-    公式: P(ω, s) = |Σ X_n*(ω) · exp(-j·ω·s·d·n)| / sqrt(N · Σ |X_n(ω)|²)
+    Formula: P(ω, s) = |Σ X_n*(ω) · exp(-j·ω·s·d·n)| / sqrt(N · Σ |X_n(ω)|²)
 
     Args:
-        data:          (N, M) torch.float64，已在目标设备
-        s_resolution:  慢度输出点数
-        w_resolution:  频率输出点数
-        s_min, s_max:  慢度范围 (s/m)
-        w_min, w_max:  频率范围 (Hz)
-        dt:            时间步长 (s)
-        d:             传感器间距 (m)
+        data:          (N, M) torch.float64, already on the target device
+        s_resolution:  number of output slowness points
+        w_resolution:  number of output frequency points
+        s_min, s_max:  slowness range (s/m)
+        w_min, w_max:  frequency range (Hz)
+        dt:            time step (s)
+        d:             sensor spacing (m)
 
     Returns:
-        P:      (s_resolution, w_resolution) 相干矩阵
-        wList:  (w_resolution,)              频率轴 (Hz)
-        sList:  (s_resolution,)              慢度轴 (s/m)
+        P:      (s_resolution, w_resolution) coherence matrix
+        wList:  (w_resolution,)              frequency axis (Hz)
+        sList:  (s_resolution,)              slowness axis (s/m)
     """
     N_receivers, N_samples = data.shape
     device = data.device
     fs = 1.0 / dt
 
-    # ---- FFT（用足够的 N_fft 保证目标频率分辨率）----
+    # ---- FFT (use a large enough N_fft to guarantee the target frequency resolution) ----
     goal_df = (w_max - w_min) / max(w_resolution, 1)
     N_fft = int(2 ** np.ceil(np.log2(max(fs / goal_df, 2))))
     X_full = torch.fft.fft(data, n=N_fft, dim=1)              # (N, N_fft)
@@ -85,7 +85,7 @@ def _calc_dispersion_core(data, s_resolution, w_resolution,
                             dtype=torch.float64, device=device)
     df = f_list[1] - f_list[0]
 
-    # ---- 裁剪目标频段 ----
+    # ---- Crop the target frequency band ----
     w_start_idx = max(0, int(w_min / df))
     w_end_idx = min(L_half - 1, int(w_max / df))
     if w_end_idx <= w_start_idx:
@@ -93,7 +93,7 @@ def _calc_dispersion_core(data, s_resolution, w_resolution,
     wList_raw = f_list[w_start_idx : w_end_idx + 1]            # (F_raw,)
     X_crop = X[:, w_start_idx : w_end_idx + 1]                 # (N, F_raw)
 
-    # ---- 慢度轴 ----
+    # ---- Slowness axis ----
     sList_raw = torch.linspace(s_min, s_max, s_resolution,
                                dtype=torch.float64, device=device)  # (S_raw,)
 
@@ -101,11 +101,11 @@ def _calc_dispersion_core(data, s_resolution, w_resolution,
     F_raw = len(wList_raw)
     S_raw = len(sList_raw)
 
-    # ---- 分母: sqrt(N * Σ_n |X_n|²) 仅依赖频率 ----
+    # ---- Denominator: sqrt(N * Σ_n |X_n|²), depends only on frequency ----
     power = (X_crop.real ** 2 + X_crop.imag ** 2).sum(dim=0)  # (F_raw,)
     denom = torch.sqrt(N * power)                               # (F_raw,)
 
-    # ---- 相位矩阵: φ[n,f,s] = -ω[f] · s[s] · d · n ----
+    # ---- Phase matrix: φ[n,f,s] = -ω[f] · s[s] · d · n ----
     omega = 2.0 * torch.pi * wList_raw                          # (F_raw,)
     omega_s_d = omega[:, None] * sList_raw[None, :] * d        # (F_raw, S_raw)
     n_idx = torch.arange(N, dtype=torch.float64, device=device) # (N,)
@@ -114,7 +114,7 @@ def _calc_dispersion_core(data, s_resolution, w_resolution,
     rot_real = torch.cos(phase)                                  # (N, F_raw, S_raw)
     rot_imag = torch.sin(phase)                                  # (N, F_raw, S_raw)
 
-    # ---- 复乘: X_conj × rot ----
+    # ---- Complex multiplication: X_conj × rot ----
     X_conj_real = X_crop.real                                    # (N, F_raw)
     X_conj_imag = -X_crop.imag                                   # (N, F_raw)
     Xcr = X_conj_real[:, :, None]                                # (N, F_raw, 1)
@@ -135,7 +135,7 @@ def _calc_dispersion_core(data, s_resolution, w_resolution,
     P_raw = P_raw.clamp(0.0, 1.0)                                # (F_raw, S_raw)
     out_raw = P_raw.T                                             # (S_raw, F_raw)
 
-    # ---- 插值到目标尺寸（S 维度和 W 维度分别处理）----
+    # ---- Interpolate to the target size (S and W dimensions handled separately) ----
     if out_raw.shape[0] != s_resolution or out_raw.shape[1] != w_resolution:
         out = F.interpolate(
             out_raw.unsqueeze(0).unsqueeze(0),
@@ -166,29 +166,29 @@ def calculate_dispersion(
     device=None,
 ):
     """
-    计算频散矩阵 (Frequency-Slowness Coherence)，PyTorch 全矩阵并行版本。
+    Compute the dispersion matrix (Frequency-Slowness Coherence), fully matrix-parallel PyTorch version.
 
-    公式: P(ω, s) = |Σ X_n*(ω) · exp(-j·ω·s·d·n)| / sqrt(N · Σ |X_n(ω)|²)
+    Formula: P(ω, s) = |Σ X_n*(ω) · exp(-j·ω·s·d·n)| / sqrt(N · Σ |X_n(ω)|²)
 
-    通过一次性的 (N, F, S) 三维张量广播取代原始双重 for 循环，
-    在 GPU 上可获得数十倍加速。
+    Replaces the original double for loops with a single (N, F, S) three-dimensional tensor broadcast,
+    achieving tens of times speedup on GPU.
 
     Args:
-        data:          np.ndarray 或 torch.Tensor, 形状 (N_receivers, N_samples)
-        d:             接收器间距 (m)，默认 0.1524
-        V_max:         高速阈值 (m/s)
-        V_min:         低速阈值 (m/s)
-        W_max:         高频阈值 (Hz)，默认 10000 Hz
-        W_min:         低频阈值 (Hz)，默认 0
-        S_resolution:  慢度分辨率
-        W_resolution:  频率分辨率
-        dt:            时间步长 (s)，默认 3.6e-5
-        device:        计算设备，默认自动选择
+        data:          np.ndarray or torch.Tensor, shape (N_receivers, N_samples)
+        d:             receiver spacing (m), default 0.1524
+        V_max:         upper velocity bound (m/s)
+        V_min:         lower velocity bound (m/s)
+        W_max:         upper frequency bound (Hz), default 10000 Hz
+        W_min:         lower frequency bound (Hz), default 0
+        S_resolution:  slowness resolution
+        W_resolution:  frequency resolution
+        dt:            time step (s), default 3.6e-5
+        device:        computation device; chosen automatically by default
 
     Returns:
-        out:    torch.Tensor (S_resolution, num_freqs)  相干矩阵
-        wList:  torch.Tensor (num_freqs,)               频率轴 (Hz)
-        sList:  torch.Tensor (S_resolution,)            慢度轴 (s/m)
+        out:    torch.Tensor (S_resolution, num_freqs)  coherence matrix
+        wList:  torch.Tensor (num_freqs,)               frequency axis (Hz)
+        sList:  torch.Tensor (S_resolution,)            slowness axis (s/m)
     """
     data, _ = _prepare_data(data, device)
     if W_max is None:
@@ -201,22 +201,22 @@ def calculate_dispersion(
 
 def calculate_dispersion_two_pass(data):
     """
-    两遍扫描频散：粗扫 400~7000 m/s 定位 → 精扫输出
+    Two-pass dispersion: coarse scan 400~7000 m/s to localize → fine scan output
 
-    Pass 1: 低分辨率粗扫全速度范围 (0~10000 Hz)，以 max×0.7 圈定信号分布范围
-    Pass 2: 高分辨率精扫目标速度范围（外扩 10%）
-    输出重采样至固定尺寸 (600, 200)，坐标轴自动缩放
+    Pass 1: low-resolution coarse scan over the full velocity range (0~10000 Hz), delimiting the signal distribution with max×0.7
+    Pass 2: high-resolution fine scan over the target velocity range (expanded by 10%)
+    Output resampled to the fixed size (600, 200), axes scaled automatically
 
     Args:
-        data: np.ndarray 或 torch.Tensor, 形状 (N_receivers, N_samples)
+        data: np.ndarray or torch.Tensor, shape (N_receivers, N_samples)
 
     Returns:
-        stc:     torch.Tensor (600, 200)      相干矩阵（固定尺寸）
-        s_axis:  torch.Tensor (600,)          慢度轴 (s/m)（自动缩放）
-        w_axis:  torch.Tensor (200,)          频率轴 (Hz)（自动缩放）
-        v_range: (v_low, v_high)              精扫速度范围 (m/s)
+        stc:     torch.Tensor (600, 200)      coherence matrix (fixed size)
+        s_axis:  torch.Tensor (600,)          slowness axis (s/m) (auto-scaled)
+        w_axis:  torch.Tensor (200,)          frequency axis (Hz) (auto-scaled)
+        v_range: (v_low, v_high)              fine-scan velocity range (m/s)
     """
-    # ---- Pass 1: 粗扫全范围 ----
+    # ---- Pass 1: coarse scan over the full range ----
     stc_coarse, w_axis_coarse, s_axis_coarse = calculate_dispersion(
         data,
         V_max=_TWO_PASS_V_MAX,
@@ -227,14 +227,14 @@ def calculate_dispersion_two_pass(data):
         W_resolution=_TWO_PASS_COARSE_W_RES,
     )
 
-    # 速度轴（row 0=高速 V_max, row -1=低速 V_min）
+    # Velocity axis (row 0 = high velocity V_max, row -1 = low velocity V_min)
     v_axis = 1.0 / s_axis_coarse
 
-    # 峰值 & 阈值
+    # Peak & threshold
     max_val = stc_coarse.max().item()
     threshold = max_val * _TWO_PASS_THRESHOLD_RATIO
 
-    # 找出有信号的连续速度范围
+    # Find the contiguous velocity range with signal
     has_signal = (stc_coarse > threshold).any(dim=1)
     signal_rows = torch.where(has_signal)[0]
 
@@ -249,7 +249,7 @@ def calculate_dispersion_two_pass(data):
 
     v_range = (v_low, v_high)
 
-    # ---- Pass 2: 精扫目标范围 ----
+    # ---- Pass 2: fine scan over the target range ----
     stc, w_axis, s_axis = calculate_dispersion(
         data,
         V_max=v_high,
@@ -260,7 +260,7 @@ def calculate_dispersion_two_pass(data):
         W_resolution=_TWO_PASS_FINE_W_RES,
     )
 
-    # ---- 重采样到固定尺寸网格 ----
+    # ---- Resample to the fixed-size grid ----
     n_s = stc.shape[0]
     n_w = stc.shape[1]
     if n_s != _TWO_PASS_FINE_S_RES or n_w != _TWO_PASS_FINE_W_RES:
@@ -283,7 +283,7 @@ def calculate_dispersion_two_pass(data):
 
 
 def dispersion_to_numpy(stc_matrix, s_axis, w_axis):
-    """将结果转为 NumPy 数组"""
+    """Convert the results to NumPy arrays"""
     return stc_matrix.cpu().numpy(), s_axis.cpu().numpy(), w_axis.cpu().numpy()
 
 
@@ -293,39 +293,39 @@ def dispersion_to_numpy(stc_matrix, s_axis, w_axis):
 
 class DispersionPipeline(nn.Module):
     """
-    频散 (Frequency-Slowness Coherence) 计算管道 — PyTorch Module
+    Dispersion (Frequency-Slowness Coherence) computation pipeline — PyTorch Module
 
-    将原始多接收器波形数据 (B, N, M) 转换为频散相干特征图 (B, S, W)，
-    可直接插入其他模型作为特征提取层。
+    Converts raw multi-receiver waveform data (B, N, M) into dispersion coherence feature maps (B, S, W),
+    and can be inserted directly into other models as a feature extraction layer.
 
-    与 STCPipeline 不同，本管道采用 **单遍扫描** 策略：
-      1. STC 粗扫 → 定位信号慢度范围
-      2. 峰值频率 (Fx) → 窄化频率范围
-      3. 窄范围内单次频散计算，间隔采样至目标尺寸
+    Unlike STCPipeline, this pipeline uses a **single-pass scan** strategy:
+      1. Coarse STC scan → locate the signal slowness range
+      2. Peak frequency (Fx) → narrow the frequency range
+      3. Single dispersion computation within the narrowed range, strided sampling to the target size
 
-    频散计算涉及复数 FFT（不可微分），在 torch.no_grad() 下执行。
+    Dispersion computation involves complex FFT (non-differentiable) and is executed under torch.no_grad().
 
-    典型用法::
+    Typical usage::
 
         pipeline = DispersionPipeline(out_s=50, out_w=50)
         disp, s_edges, w_edges = pipeline(waveform_data, Fx=3000)
-        # disp:     (B, 50, 50) — 频散相干特征图
-        # s_edges:  (B, 2) — [s_min, s_max] 慢度轴首尾 (s/m)
-        # w_edges:  (B, 2) — [w_min, w_max] 频率轴首尾 (Hz)
+        # disp:     (B, 50, 50) — dispersion coherence feature map
+        # s_edges:  (B, 2) — [s_min, s_max] ends of the slowness axis (s/m)
+        # w_edges:  (B, 2) — [w_min, w_max] ends of the frequency axis (Hz)
 
-        # Fx 可从模型频谱特征获取:
+        # Fx can be obtained from the model's spectral features:
         # _, peak_freq = model.compute_spectral_features(x)
         # disp, s_edges, w_edges = pipeline(data, Fx=peak_freq[:, 0, 0])
 
     Args:
-        out_s:            输出慢度轴点数 (默认 50)
-        out_w:            输出频率轴点数 (默认 50)
-        v_min:            STC 粗扫速度下限 (m/s, 默认 400)
-        v_max:            STC 粗扫速度上限 (m/s, 默认 7000)
-        freq_ratio_low:   频率下界比例（相对 Fx，默认 0.1）
-        freq_ratio_high:  频率上界比例（相对 Fx，默认 3.0）
-        threshold_ratio:  STC 信号检测阈值比例 (默认 0.7)
-        margin_ratio:     STC 信号范围外扩比例 (默认 0.1)
+        out_s:            number of output slowness-axis points (default 50)
+        out_w:            number of output frequency-axis points (default 50)
+        v_min:            coarse-STC minimum velocity (m/s, default 400)
+        v_max:            coarse-STC maximum velocity (m/s, default 7000)
+        freq_ratio_low:   lower frequency bound ratio (relative to Fx, default 0.1)
+        freq_ratio_high:  upper frequency bound ratio (relative to Fx, default 3.0)
+        threshold_ratio:  STC signal detection threshold ratio (default 0.7)
+        margin_ratio:     STC signal range margin ratio (default 0.1)
     """
 
     def __init__(self, out_s=50, out_w=50,
@@ -344,18 +344,18 @@ class DispersionPipeline(nn.Module):
 
     def forward(self, data, Fx):
         """
-        前向传播：批量计算频散相干特征图
+        Forward pass: compute dispersion coherence feature maps in a batch
 
         Args:
-            data: (B, N, M) 原始波形，或 (N, M) 单样本
-            Fx:   float 标量 或 (B,) 张量 — 主频 (Hz)，必传
+            data: (B, N, M) raw waveforms, or (N, M) single sample
+            Fx:   float scalar or (B,) tensor — dominant frequency (Hz), required
 
         Returns:
-            disp:     (B, out_s, out_w) 或 (out_s, out_w)
-            s_edges:  (B, 2) 或 (2,) — [s_min, s_max] 慢度轴首尾 (s/m)
-            w_edges:  (B, 2) 或 (2,) — [w_min, w_max] 频率轴首尾 (Hz)
+            disp:     (B, out_s, out_w) or (out_s, out_w)
+            s_edges:  (B, 2) or (2,) — [s_min, s_max] ends of the slowness axis (s/m)
+            w_edges:  (B, 2) or (2,) — [w_min, w_max] ends of the frequency axis (Hz)
         """
-        # ---- 处理单样本输入 ----
+        # ---- Handle single-sample input ----
         single_input = (data.dim() == 2)
         if single_input:
             data = data.unsqueeze(0)
@@ -370,7 +370,7 @@ class DispersionPipeline(nn.Module):
         else:
             fx_list = [float(f) for f in Fx]
 
-        # ---- 延迟导入 STC 核心，避免循环依赖 ----
+        # ---- Lazily import the STC core to avoid circular dependency ----
         from .torch_stc import _calculate_stc_core, _S_SCALE
 
         disp_list, s_edges_list, w_edges_list = [], [], []
@@ -379,7 +379,7 @@ class DispersionPipeline(nn.Module):
                 sample = data[b].to(dtype=torch.float64)  # (N, M)
                 fx = fx_list[b]
 
-                # === 1. STC 粗扫 → 窄化慢度范围 ===
+                # === 1. Coarse STC scan → narrow the slowness range ===
                 timeWindow_raw = 3.0 / (_TIME_STEP * fx)
                 if timeWindow_raw <= 1:
                     timeWindow = 1
@@ -395,7 +395,7 @@ class DispersionPipeline(nn.Module):
                     sample, s_list_stc, timeWindow,
                     max_time_starts=_STC_COARSE_T_STARTS,
                 )
-                # stc_coarse 已 flip: row 0=高速→s_min, row -1=低速→s_max
+                # stc_coarse is already flipped: row 0 = high velocity → s_min, row -1 = low velocity → s_max
                 v_axis = 1.0 / s_axis_stc
 
                 max_val = stc_coarse.max()
@@ -417,13 +417,13 @@ class DispersionPipeline(nn.Module):
                     s_disp_min = 1.0 / v_high
                     s_disp_max = 1.0 / v_low
 
-                # === 2. Fx → 窄化频率范围 ===
+                # === 2. Fx → narrow the frequency range ===
                 w_min = max(0.0, fx * self.freq_ratio_low)
                 w_max = min(_TWO_PASS_W_MAX, fx * self.freq_ratio_high)
                 if w_max <= w_min:
                     w_max = w_min + 100.0
 
-                # === 3. 单遍频散计算 ===
+                # === 3. Single-pass dispersion computation ===
                 disp, w_axis, s_axis = _calc_dispersion_core(
                     sample, self.out_s, self.out_w,
                     s_disp_min, s_disp_max, w_min, w_max,
@@ -435,7 +435,7 @@ class DispersionPipeline(nn.Module):
                 w_edges_list.append(torch.tensor(
                     [float(w_axis[0]), float(w_axis[-1])]))
 
-        # ---- 堆叠为 batch ----
+        # ---- Stack into a batch ----
         disp_batch = torch.stack(disp_list, dim=0)        # (B, out_s, out_w)
         s_edges = torch.stack(s_edges_list, dim=0)        # (B, 2)
         w_edges = torch.stack(w_edges_list, dim=0)        # (B, 2)

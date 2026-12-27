@@ -1,16 +1,20 @@
 """
-各主方向井段 f / R 深度曲线绘制脚本 (使用 pgsn 模型)。
+Plot f / R depth curves for each main-direction well interval (using the pgsn model).
 
-功能:
-  1. 从 data/field 原始 CSV 的深度列重建每个主方向样本的实际深度,
-     并用 deep.json 标注重新计算标签序列, 与 npy 内标签逐一比对校验对齐。
-  2. 加载 pgsn 最优模型 (outputs/best_model.pth) 推理得到
-     f_pre = exp(log_f_pre), f_post = exp(log_f_post), R = f_post / f_pre。
-  3. 沿深度方向做 Savitzky-Golay 平滑。
-  4. 每口井一张图: 左子图为压前/压后 f 曲线, 右子图为 R 曲线;
-     纵坐标为深度 (上小下大, invert_yaxis), 深度方向 1 米一小格网格线。
-输出:
-  图像保存至本脚本所在文件夹。
+Functions:
+  1. Reconstruct the actual depth of each main-direction sample from the depth
+     column of the raw data/field CSVs, recompute the label sequence from the
+     deep.json annotations, and compare it one-by-one against the labels stored
+     in the npy to verify alignment.
+  2. Load the best pgsn model (outputs/best_model.pth) and infer
+     f_pre = exp(log_f_pre), f_post = exp(log_f_post), R = f_post / f_pre.
+  3. Apply Savitzky-Golay smoothing along depth.
+  4. One figure per well: the left subplot shows the pre-/post-fracturing f
+     curves and the right subplot the R curve; the vertical axis is depth
+     (shallow on top, deep at the bottom, invert_yaxis), with grid lines every
+     1 m along depth.
+Output:
+  Images are saved in the folder containing this script.
 """
 import os
 import sys
@@ -25,7 +29,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import MultipleLocator
 from scipy.signal import savgol_filter
 
-# ---------------- 路径 ----------------
+# ---------------- Paths ----------------
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, ROOT)
@@ -42,30 +46,30 @@ V1_DATA_DIR = os.path.join(ROOT, 'data')
 CKPT_PATH = os.path.join(ROOT, 'pgsn', 'outputs', 'best_model.pth')
 CFG_PATH = os.path.join(ROOT, 'pgsn', 'outputs', 'final_config.json')
 
-# 井名 -> (field 原始目录, pgsn 数据 npy 相对路径)
+# Well name -> (raw field directory, relative path of the pgsn npy data)
 WELLS = {
     
 }
 
-# 井名 -> (英文图题名称, 英文文件名前缀)
+# Well name -> (English figure title, English file-name prefix)
 WELL_EN = {
     
 }
 
-# 平滑窗口目标宽度 (米), 折合约 3m 窗口
+# Target smoothing window width (meters), about a 3 m window
 SMOOTH_WIN_M = 3.0
 
-# ---------------- Okabe-Ito 色盲友好学术配色 ----------------
-C_PRE  = '#0072B2'   # 蓝      - 压前 f
-C_POST = '#D55E00'   # 朱红    - 压后 f / 真实正样本区淡填充
-C_R    = '#009E73'   # 蓝绿    - R 曲线
-C_PRED = '#F0E442'   # 黄      - 预测正样本段
-C_THR  = '#000000'   # 黑      - 分割线
-C_REF  = '#D55E00'   # 朱红    - R = 1 参考线
+# ---------------- Okabe-Ito colorblind-friendly academic palette ----------------
+C_PRE  = '#0072B2'   # blue         - pre-fracturing f
+C_POST = '#D55E00'   # vermilion    - post-fracturing f / light fill for true positive intervals
+C_R    = '#009E73'   # bluish-green - R curve
+C_PRED = '#F0E442'   # yellow       - predicted positive intervals
+C_THR  = '#000000'   # black        - threshold line
+C_REF  = '#D55E00'   # vermilion    - R = 1 reference line
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  field_preprocess.py 辅助函数 (动态加载, 避免其模块级 os.chdir 干扰)
+#  field_preprocess.py helper functions (loaded dynamically to avoid interference from its module-level os.chdir)
 # ═══════════════════════════════════════════════════════════════════
 def _load_fp_module():
     fp_path = os.path.join(ROOT, 'preprocessing', 'field_preprocess.py')
@@ -84,19 +88,20 @@ extract_csv_pair_key = _fp.extract_csv_pair_key
 
 
 def _load_depths(csv_path: str) -> np.ndarray:
-    """仅读取 CSV 第 1 列 (深度), 避免加载整段波形。"""
+    """Read only the 1st CSV column (depth) to avoid loading the whole waveform."""
     df = pd.read_csv(csv_path, usecols=[0])
     return df.iloc[:, 0].values.astype(np.float64)
 
 
 def reconstruct_well_depths(field_dir: str):
     """
-    完全复刻 field_preprocess.main 的主方向样本生成顺序,
-    仅重建每个样本的深度与标注标签 (不加载波形)。
+    Reproduce exactly the main-direction sample generation order of
+    field_preprocess.main, reconstructing only each sample's depth and annotation
+    label (without loading waveforms).
 
     Returns:
-        depths: (N,) 每个主方向样本的深度 (与 npy 内样本顺序一一对应)
-        labels: (N,) 重建的压裂程度标签
+        depths: (N,) depth of each main-direction sample (same order as the npy samples)
+        labels: (N,) reconstructed fracturing degree labels
     """
     deep_config_path = os.path.join(field_dir, 'deep.json')
     with open(deep_config_path, encoding='utf-8') as f:
@@ -113,7 +118,7 @@ def reconstruct_well_depths(field_dir: str):
         if file.startswith('.') or not file.startswith('压后') or not file.endswith('.csv'):
             continue
         if 'xx' not in file.lower():
-            continue  # 仅主方向
+            continue  # main direction only
 
         pre_path = os.path.join(field_dir, '压前' + file[2:])
         post_path = os.path.join(field_dir, file)
@@ -128,7 +133,7 @@ def reconstruct_well_depths(field_dir: str):
         if com_start >= com_end:
             continue
 
-        # 与 xtfClass.cut + deep_index 等价: 截取共有深度区间
+        # Equivalent to xtfClass.cut + deep_index: take the common depth interval
         i0 = int(np.searchsorted(pre_depths, com_start, side='right')) - 1
         i1 = int(np.searchsorted(pre_depths, com_end, side='right')) - 1
         seg = pre_depths[max(i0, 0): i1 + 1]
@@ -156,7 +161,7 @@ def reconstruct_well_depths(field_dir: str):
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  模型加载与推理
+#  Model loading and inference
 # ═══════════════════════════════════════════════════════════════════
 def build_model(device: torch.device) -> PhysicsGuidedSiameseNet:
     with open(CFG_PATH, encoding='utf-8') as f:
@@ -211,10 +216,10 @@ def infer_well(model, pre: np.ndarray, post: np.ndarray, device: torch.device,
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  平滑与绘图
+#  Smoothing and plotting
 # ═══════════════════════════════════════════════════════════════════
 def smooth_along_depth(y: np.ndarray, depths: np.ndarray) -> np.ndarray:
-    """沿深度方向 Savitzky-Golay 平滑, 窗口宽度约 SMOOTH_WIN_M 米。"""
+    """Savitzky-Golay smoothing along depth, with a window about SMOOTH_WIN_M meters wide."""
     n = len(y)
     if n < 5:
         return y
@@ -229,7 +234,7 @@ def smooth_along_depth(y: np.ndarray, depths: np.ndarray) -> np.ndarray:
 
 
 def _add_positive_regions(ax, depths, labels, color=C_POST, alpha=0.10):
-    """在深度轴上为连续正样本 (label>=0.5) 区间绘制半透明背景色块。"""
+    """Draw translucent background bands over contiguous positive (label>=0.5) intervals on the depth axis."""
     if labels is None:
         return
     pos = labels >= 0.5
@@ -243,7 +248,7 @@ def _add_positive_regions(ax, depths, labels, color=C_POST, alpha=0.10):
             while i < n and pos[i]:
                 i += 1
             end = depths[i - 1]
-            # 扩展边界以覆盖相邻样本间隙
+            # Extend the boundaries to cover the gaps between adjacent samples
             lo = np.searchsorted(depths, start) - 1
             hi = np.searchsorted(depths, end)
             if lo >= 0:
@@ -256,7 +261,7 @@ def _add_positive_regions(ax, depths, labels, color=C_POST, alpha=0.10):
 
 
 def _aggregate_by_depth(depths, f_pre, f_post, r_vals):
-    """按深度排序; 对重复深度 (多趟/多分段重叠测量) 取平均, 得到单值测井曲线。"""
+    """Sort by depth; average duplicate depths (overlapping passes/segments) to obtain a single-valued well log."""
     order = np.argsort(depths, kind='stable')
     d = depths[order]
     fp = f_pre[order]
@@ -276,12 +281,14 @@ def _aggregate_by_depth(depths, f_pre, f_post, r_vals):
 
 
 def _otsu_threshold_log(r, nbins=256):
-    """在 log10(R) 空间做 Otsu 最大类间方差分割, 返回 R 空间阈值。
+    """Perform Otsu maximum-between-class-variance thresholding in log10(R) space and return the threshold in R space.
 
-    log10(R) 通常呈双峰分布 (未压裂/压裂两簇), Otsu 解落在两簇之间
-    的谷底, 且完全不依赖标签, 属无监督划分方案。
-    分箱范围用 0.5%~99.5% 分位数裁剪, 避免个别退化样本
-    (R ≈ 1e-12) 或极端离群值拉爆值域导致阈值坍缩。
+    log10(R) is usually bimodal (an unfractured and a fractured cluster), so the
+    Otsu solution falls in the valley between the two clusters; it does not use
+    labels at all, making it an unsupervised partition.
+    The binning range is clipped to the 0.5%-99.5% percentiles so that a few
+    degenerate samples (R ≈ 1e-12) or extreme outliers do not blow up the range
+    and collapse the threshold.
     """
     v = np.log10(np.maximum(r, 1e-12))
     lo, hi = np.percentile(v, [0.5, 99.5])
@@ -311,7 +318,7 @@ def _otsu_threshold_log(r, nbins=256):
 
 
 def _contiguous_segments(depths, mask):
-    """返回布尔掩码对应的连续深度段列表 [(z_start, z_end), ...], 段边界外扩半步距。"""
+    """Return the list of contiguous depth segments [(z_start, z_end), ...] for a boolean mask, extending each boundary by half a step."""
     idx = np.where(mask)[0]
     if len(idx) == 0:
         return []
@@ -337,7 +344,7 @@ def _contiguous_segments(depths, mask):
 
 
 def _setup_log_x(ax):
-    """对数横轴 + 简洁刻度格式 (1/2/5×10^k), 避免缺省 mathtext 刻度乱码。"""
+    """Logarithmic x-axis + clean tick format (1/2/5×10^k) to avoid garbled default mathtext ticks."""
     ax.set_xscale('log')
     ax.xaxis.set_major_locator(plt.LogLocator(base=10, subs=(1.0,)))
     ax.xaxis.set_minor_locator(plt.LogLocator(base=10, subs=np.arange(2, 10) * 0.1))
@@ -346,8 +353,8 @@ def _setup_log_x(ax):
 
 
 def plot_well(depths, f_pre, f_post, r_vals, labels, well_name, save_path):
-    """测井综合成果图风格: 结论道 + 深度道 + f 道 + R 道; f/R 道严格 9:1。"""
-    # 按深度排序并合并重复深度
+    """Composite well-log chart style: conclusion track + depth track + f track + R track; f/R tracks are strictly 9:1."""
+    # Sort by depth and merge duplicate depths
     depths, f_pre, f_post, r_vals = _aggregate_by_depth(depths, f_pre, f_post, r_vals)
     if labels is not None:
         order = np.argsort(depths, kind='stable')
@@ -363,13 +370,13 @@ def plot_well(depths, f_pre, f_post, r_vals, labels, well_name, save_path):
     d_min, d_max = float(depths.min()), float(depths.max())
     span = d_max - d_min
 
-    # ---- 布局 (英寸): 各道紧邻拼接, f/R 道 高:宽 = 9:1 ----
+    # ---- Layout (inches): tracks placed adjacent to each other, f/R track height:width = 9:1 ----
     H_ax = float(np.clip(span * 0.11, 8, 42))
     W_ax = H_ax / 9.0
-    W_c, W_d = 0.5, 0.95                      # 结论道 / 深度道宽
+    W_c, W_d = 0.5, 0.95                      # conclusion track / depth track width
     m_left, m_right = 0.25, 0.25
     m_bottom = 0.6
-    H_row1, H_row2, H_row3 = 0.55, 0.32, 0.32  # 道头三行
+    H_row1, H_row2, H_row3 = 0.55, 0.32, 0.32  # three header rows
     H_leg, H_sub, H_title = 0.42, 0.3, 0.5
     m_top = H_title + H_sub + H_leg + H_row1 + H_row2 + H_row3
     fig_w = m_left + W_c + W_d + 2 * W_ax + m_right
@@ -387,7 +394,7 @@ def plot_well(depths, f_pre, f_post, r_vals, labels, well_name, save_path):
     ax_f = fig.add_axes([x_f, y0, W_ax / fig_w, hfr], sharey=ax_c)
     ax_r = fig.add_axes([x_r, y0, W_ax / fig_w, hfr], sharey=ax_c)
 
-    # ---- 结论道: 红条 = 真实正样本段 ----
+    # ---- Conclusion track: red bars = true positive intervals ----
     ax_c.set_xlim(0, 1)
     ax_c.set_xticks([])
     ax_c.tick_params(axis='y', which='both', length=0, labelleft=False)
@@ -396,18 +403,18 @@ def plot_well(depths, f_pre, f_post, r_vals, labels, well_name, save_path):
             ax_c.add_patch(plt.Rectangle((0.25, z0), 0.5, z1 - z0, facecolor='#E00000',
                                          edgecolor='#8B0000', linewidth=0.8, zorder=2))
 
-    # ---- 深度道 ----
+    # ---- Depth track ----
     ax_d.set_xticks([])
     ax_d.tick_params(axis='y', which='both', length=0, labelleft=False)
 
-    # ---- f 道: 压前/压后曲线 (不填充) ----
+    # ---- f track: pre-/post-fracturing curves (no fill) ----
     ax_f.plot(f_pre_s, depths, color=C_PRE, linewidth=0.9, zorder=2)
     ax_f.plot(f_post_s, depths, color=C_POST, linewidth=0.9, zorder=2)
     _setup_log_x(ax_f)
     ax_f.tick_params(axis='y', which='both', labelleft=False, labelsize=8)
     ax_f.tick_params(axis='x', labelsize=8)
 
-    # ---- R 道: 曲线 + R=1 + 分割线 + 预测正样本段黄色 ----
+    # ---- R track: curve + R=1 + threshold line + yellow predicted positive intervals ----
     ax_r.plot(r_s, depths, color=C_R, linewidth=0.9, zorder=2)
     ax_r.axvline(x=1.0, color=C_REF, linestyle='--', linewidth=1.2, alpha=0.9, zorder=2)
     best_thr = _otsu_threshold_log(r_s)
@@ -415,7 +422,7 @@ def plot_well(depths, f_pre, f_post, r_vals, labels, well_name, save_path):
     thr_label = f'Threshold R = {best_thr:.3g} (Otsu on log$_{{10}}$R)'
     msg = f'  分割线 (Otsu): R = {best_thr:.4g} | 预测正样本段 {len(segs)} 个'
     if labels is not None:
-        # 仅作参考评估, 不参与阈值确定
+        # Reference evaluation only; not used to determine the threshold
         pred = r_s >= best_thr
         y_true = labels >= 0.5
         tp = (pred & y_true).sum()
@@ -424,7 +431,7 @@ def plot_well(depths, f_pre, f_post, r_vals, labels, well_name, save_path):
         f1 = 2 * prec * rec / max(prec + rec, 1e-12)
         msg += f' | 参考 F1 = {f1 * 100:.1f}%'
     print(msg)
-    # 黄色填充: 仅 R 曲线超过分割线 (基准线) 的部分
+    # Yellow fill: only the part of the R curve above the threshold (baseline)
     ax_r.fill_betweenx(depths, best_thr, r_s, where=(r_s >= best_thr),
                        interpolate=True, color=C_PRED, alpha=0.8, zorder=1)
     ax_r.axvline(x=best_thr, color=C_THR, linestyle=':', linewidth=1.3, zorder=3)
@@ -432,7 +439,7 @@ def plot_well(depths, f_pre, f_post, r_vals, labels, well_name, save_path):
     ax_r.tick_params(axis='y', which='both', labelleft=False, labelsize=8)
     ax_r.tick_params(axis='x', labelsize=8)
 
-    # ---- 深度轴: 上小下大; 1 米一小格, 大格随深度标签 ----
+    # ---- Depth axis: shallow on top, deep at bottom; 1 m minor grid, major ticks labeled with depth ----
     step = 5 if span <= 150 else 10
     for ax in (ax_c, ax_d, ax_f, ax_r):
         ax.invert_yaxis()
@@ -447,13 +454,13 @@ def plot_well(depths, f_pre, f_post, r_vals, labels, well_name, save_path):
         ax.grid(True, which='minor', color='#dddddd', linewidth=0.35)
     ax_c.set_ylim(d_max + 0.5, d_min - 0.5)
 
-    # 深度值居中绘制 (成果图风格)
+    # Draw depth values centered (composite chart style)
     dv0 = int(np.ceil(d_min / step) * step)
     for dv in range(dv0, int(d_max) + 1, step):
         ax_d.text(0.5, dv, f'{dv}', ha='center', va='center', fontsize=9,
                   transform=ax_d.get_yaxis_transform())
 
-    # ---- 道头三行表格 ----
+    # ---- Three-row track header table ----
     def _box(x_in, w_in, y_in, h_in):
         fig.patches.append(plt.Rectangle((x_in / fig_w, y_in / fig_h), w_in / fig_w, h_in / fig_h,
                                          transform=fig.transFigure, fill=False,
@@ -492,7 +499,7 @@ def plot_well(depths, f_pre, f_post, r_vals, labels, well_name, save_path):
     _ftext(x_r * fig_w + W_ax * 0.5, y3 + H_row3 / 2, 'log', fs=8)
     _ftext(x_r * fig_w + W_ax * 0.85, y3 + H_row3 / 2, f'{rhi:.2g}', fs=8)
 
-    # ---- 图例行 + 总标题 ----
+    # ---- Legend row + overall title ----
     from matplotlib.lines import Line2D
     from matplotlib.patches import Patch
     handles = [
@@ -519,7 +526,7 @@ def plot_well(depths, f_pre, f_post, r_vals, labels, well_name, save_path):
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  主流程
+#  Main pipeline
 # ═══════════════════════════════════════════════════════════════════
 def main():
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
@@ -530,7 +537,7 @@ def main():
 
     alias_table = build_alias(list(WELLS))
     for well_name, (field_name, npy_rel) in WELLS.items():
-        disp_name = _alias(well_name, alias_table)   # 涉密: 图内只用 X 编号
+        disp_name = _alias(well_name, alias_table)   # Confidential: only X-identifiers are used in the figure
         print(f'\n==== {disp_name} ====')
         npy_path = os.path.join(V1_DATA_DIR, npy_rel)
         if not os.path.exists(npy_path):
@@ -540,7 +547,7 @@ def main():
         pre, post, npy_labels = load_well_npy(npy_path)
         n = len(pre)
 
-        # 重建深度并校验
+        # Reconstruct depths and validate
         depths, recon_labels = reconstruct_well_depths(os.path.join(FIELD_DIR, field_name))
         if len(depths) != n:
             print(f'  警告: 深度重建数量 {len(depths)} != 样本数 {n}, 跳过该井')
@@ -556,7 +563,7 @@ def main():
         else:
             print(f'  样本数 {n} | 深度 [{depths.min():.2f}, {depths.max():.2f}] m (无标签)')
 
-        # 推理
+        # Inference
         f_pre, f_post = infer_well(model, pre, post, device)
         r_vals = f_post / np.maximum(f_pre, 1e-12)
         print(f'  f_pre ∈ [{f_pre.min():.3g}, {f_pre.max():.3g}] | '

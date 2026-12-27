@@ -1,23 +1,23 @@
 """
-域偏移分析 (Domain Shift Analysis)
+Domain Shift Analysis
 =====================================================================
 
-核心思路:
-  1. 加载留出井折的最优模型 (默认 fold_03 即 X6 留出折)。
-     该模型训练时从未见过留出井数据, 特征提取最公平。
-  2. 用 SharedEncoder 的 pooled_feat (encoder_dim=96, pre/post 各一) 作为特征。
-  3. MMD (Maximum Mean Discrepancy, RBF 核 + 中位数启发式带宽):
-     - 留出井 vs 其余训练数据的分布距离
-     - 与其他现场井、仿真数据 vs 其余训练数据的 MMD 对比
-     -> 若留出井的 MMD 显著高于所有参照, 则证明它是特征空间中的离群点 (域偏移)
-  4. 域分类器识别置信度 (top1 概率 / 熵):
-     - 域对抗训练迫使编码器学习域不变特征
-     - 若留出井特征仍能被高置信度识别为某域 -> 域偏移大
-  5. t-SNE 可视化: 直观展示留出井是否游离于训练数据簇之外
+Core idea:
+  1. Load the best model from the held-out-well fold (default fold_03, i.e. the X6 held-out fold).
+     That model never saw the held-out well during training, so feature extraction is fairest.
+  2. Use SharedEncoder pooled_feat (encoder_dim=96, one for pre and one for post) as features.
+  3. MMD (Maximum Mean Discrepancy, RBF kernel + median-heuristic bandwidth):
+     - Distribution distance: held-out well vs the rest of the training data
+     - Compare MMD of other field wells and simulation data vs the rest of the training data
+     -> If the held-out well's MMD is markedly higher than every reference, it is an outlier in feature space (domain shift)
+  4. Domain-classifier identification confidence (top1 probability / entropy):
+     - Domain-adversarial training forces the encoder to learn domain-invariant features
+     - If held-out-well features are still identified as a domain with high confidence -> large domain shift
+  5. t-SNE visualization: directly show whether the held-out well lies outside the training-data cluster
 
-用法 (在 conda FDEM312 环境运行):
+Usage (run in the conda FDEM312 environment):
     python cross_validation/domain_shift_analysis.py
-    python cross_validation/domain_shift_analysis.py --cv_dir <交叉验证输出目录> --cpu
+    python cross_validation/domain_shift_analysis.py --cv_dir <cross-validation output directory> --cpu
 """
 import os
 import sys
@@ -33,7 +33,7 @@ import matplotlib.pyplot as plt
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
-# Windows 控制台 GBK 兼容: 打印字符无法编码时不崩溃
+# Windows console GBK compatibility: never crash when printed characters cannot be encoded
 for _s in (sys.stdout, sys.stderr):
     try:
         _s.reconfigure(encoding='utf-8', errors='replace')
@@ -53,34 +53,34 @@ NEUTRAL = SERIES_COLORS['neutral']
 EMPHASIS = SERIES_COLORS['emphasis']
 
 # ---------------------------------------------------------------------------
-# 常量
+# Constants
 # ---------------------------------------------------------------------------
 DEFAULT_CV_DIR = os.path.join(os.path.dirname(__file__), 'outputs', 'cross_validation')
 OUT_DIR = os.path.join(os.path.dirname(__file__), 'outputs', 'domain_shift')
 
-# 涉密: 井名匿名化统一走 well_alias (X1..Xn); WELL_ABBR 仅用于额外人工映射
+# Confidential: well-name anonymization always goes through well_alias (X1..Xn); WELL_ABBR is only for extra manual mapping
 WELL_ABBR = {}
 _ALIAS_TABLE = {}
 
 
 def set_alias_table(names):
-    """登记本批数据的匿名编号 (在发现全部数据源后调用)。"""
+    """Register anonymous IDs for this batch of data (call after discovering all data sources)."""
     global _ALIAS_TABLE
     _ALIAS_TABLE = build_alias(names)
 
-FIELD_SAMPLES_PER_WELL = 800   # t-SNE 中每口现场井的抽样上限
-SIM_SAMPLES = 1500             # t-SNE 中仿真数据的抽样上限
-MMD_REF_SAMPLES = 4000         # MMD 参照集抽样上限
-FEAT_BATCH = 512               # 特征提取批大小
-KNN_K = 5                      # k 近邻距离的 k
-KNN_REF_SAMPLES = 8000         # kNN 参照集抽样上限 (加速)
-TSNE_TRAIN_SAMPLES = 2500      # 二分 t-SNE 训练侧抽样上限
+FIELD_SAMPLES_PER_WELL = 800   # sampling cap per field well in t-SNE
+SIM_SAMPLES = 1500             # sampling cap for simulation data in t-SNE
+MMD_REF_SAMPLES = 4000         # sampling cap for the MMD reference set
+FEAT_BATCH = 512               # feature-extraction batch size
+KNN_K = 5                      # k for the k-nearest-neighbor distance
+KNN_REF_SAMPLES = 8000         # sampling cap for the kNN reference set (speedup)
+TSNE_TRAIN_SAMPLES = 2500      # sampling cap on the training side of binary t-SNE
 
 
 def well_abbr(name: str) -> str:
-    """井名 → 匿名编号 X1..Xn。
+    """Well name → anonymous ID X1..Xn.
 
-    涉密: 永不回退为真实井名 (未登记时返回 'X?')。
+    Confidential: never falls back to the real well name (returns 'X?' when unregistered).
     """
     short = _short_alias_name(name)
     if short in WELL_ABBR:
@@ -89,10 +89,10 @@ def well_abbr(name: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 模型与特征提取
+# Model and feature extraction
 # ---------------------------------------------------------------------------
 def build_model(cfg: TrainConfig, num_domains: int, device: torch.device):
-    """按 checkpoint 配置重建模型 (num_domains 以训练时域数为准)。"""
+    """Rebuild the model from the checkpoint config (num_domains comes from the training-time domain count)."""
     return PhysicsGuidedSiameseNet(
         encoder_dim=cfg.encoder_dim,
         num_heads=cfg.num_heads,
@@ -110,11 +110,11 @@ def build_model(cfg: TrainConfig, num_domains: int, device: torch.device):
 @torch.no_grad()
 def extract_features(model, x: torch.Tensor, batch_size: int = FEAT_BATCH):
     """
-    提取 (B,16,400) 样本的特征。
-    返回 (feat_concat, feat_diff, domain_probs):
-      - feat_concat: (N, 2*encoder_dim)  pre/post 拼接
-      - feat_diff:   (N, encoder_dim)    post - pre (压裂响应方向)
-      - domain_probs: (N, num_domains)   域分类器 softmax 概率 (未启用时为 None)
+    Extract features for (B,16,400) samples.
+    Return (feat_concat, feat_diff, domain_probs):
+      - feat_concat: (N, 2*encoder_dim)  pre/post concatenation
+      - feat_diff:   (N, encoder_dim)    post - pre (fracturing-response direction)
+      - domain_probs: (N, num_domains)   domain-classifier softmax probabilities (None when disabled)
     """
     model.eval()
     concat_parts, diff_parts, prob_parts = [], [], []
@@ -122,7 +122,7 @@ def extract_features(model, x: torch.Tensor, batch_size: int = FEAT_BATCH):
         xb = x[s:s + batch_size]
         pre_raw = xb[:, :8]
         post_raw = xb[:, 8:]
-        # 与 model.forward 相同的归一化
+        # Same normalization as model.forward
         pre_raw = pre_raw / (pre_raw.abs().max(dim=1, keepdim=True)[0] + 1e-8)
         post_raw = post_raw / (post_raw.abs().max(dim=1, keepdim=True)[0] + 1e-8)
 
@@ -145,10 +145,10 @@ def extract_features(model, x: torch.Tensor, batch_size: int = FEAT_BATCH):
 
 
 # ---------------------------------------------------------------------------
-# MMD (RBF 核, 最大均值差异)
+# MMD (RBF kernel, maximum mean discrepancy)
 # ---------------------------------------------------------------------------
 def _pairwise_sq_norm(A: np.ndarray, B: np.ndarray) -> np.ndarray:
-    """分块计算 ||a-b||^2 矩阵 (A: n1xd, B: n2xd) → (n1, n2)。"""
+    """Compute the ||a-b||^2 matrix in blocks (A: n1xd, B: n2xd) → (n1, n2)."""
     A2 = np.einsum('ij,ij->i', A, A)
     B2 = np.einsum('ij,ij->i', B, B)
     n1, n2 = A.shape[0], B.shape[0]
@@ -161,25 +161,25 @@ def _pairwise_sq_norm(A: np.ndarray, B: np.ndarray) -> np.ndarray:
 
 def median_bandwidth(S: np.ndarray, R: np.ndarray, n_samples: int = 500,
                      seed: int = 0) -> float:
-    """中位数启发式带宽: 抽样样本 pairwise 距离中位数。"""
+    """Median-heuristic bandwidth: median pairwise distance of sampled points."""
     rng = np.random.RandomState(seed)
     si = rng.choice(len(S), min(n_samples, len(S)), replace=False)
     ri = rng.choice(len(R), min(n_samples, len(R)), replace=False)
     P = np.vstack([S[si], R[ri]])
     d2 = _pairwise_sq_norm(P[:512], P)
-    # 只取上三角的一部分抽样, 避免全矩阵 (P 可能 1000x1000)
+    # Sample only part of the upper triangle to avoid the full matrix (P can be 1000x1000)
     flat = np.sqrt(d2[np.triu_indices(min(512, len(P)), k=1)])
     return float(np.median(flat))
 
 
 def _gram_mean(A: np.ndarray, B: np.ndarray, sigma: float) -> float:
-    """分块计算 exp(-||a-b||^2 / (2σ^2)) 的均值。"""
+    """Mean of exp(-||a-b||^2 / (2σ^2)), computed in blocks."""
     d2 = _pairwise_sq_norm(A, B)
     return float(np.exp(-d2 / (2.0 * sigma ** 2)).mean())
 
 
 def rbf_mmd2(S: np.ndarray, R: np.ndarray, sigma: float) -> float:
-    """MMD^2 = E[k(S,S)] + E[k(R,R)] - 2E[k(S,R)]。"""
+    """MMD^2 = E[k(S,S)] + E[k(R,R)] - 2E[k(S,R)]."""
     k_ss = _gram_mean(S, S, sigma)
     k_rr = _gram_mean(R, R, sigma)
     k_sr = _gram_mean(S, R, sigma)
@@ -187,7 +187,7 @@ def rbf_mmd2(S: np.ndarray, R: np.ndarray, sigma: float) -> float:
 
 
 def mmd_profile(S: np.ndarray, R: np.ndarray, seed: int = 0) -> dict:
-    """多带宽 MMD^2: 中位数带宽 σ × {0.5, 1.0, 2.0}。"""
+    """Multi-bandwidth MMD^2: median bandwidth σ × {0.5, 1.0, 2.0}."""
     sigma = median_bandwidth(S, R, seed=seed)
     return {
         'sigma': sigma,
@@ -198,7 +198,7 @@ def mmd_profile(S: np.ndarray, R: np.ndarray, seed: int = 0) -> dict:
 
 
 def subsample(data: np.ndarray, limit: int, seed: int = 0) -> np.ndarray:
-    """均匀抽样至 limit 行 (不足则全量)。"""
+    """Uniformly subsample to `limit` rows (all rows if fewer)."""
     if len(data) <= limit:
         return data
     rng = np.random.RandomState(seed)
@@ -206,7 +206,7 @@ def subsample(data: np.ndarray, limit: int, seed: int = 0) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# 主流程
+# Main pipeline
 # ---------------------------------------------------------------------------
 def main():
     parser = argparse.ArgumentParser(description='域偏移分析 (MMD + t-SNE)')
@@ -224,12 +224,12 @@ def main():
     cv_dir = args.cv_dir or DEFAULT_CV_DIR
     os.makedirs(OUT_DIR, exist_ok=True)
 
-    # ---- 设备 ----
+    # ---- Device ----
     device = torch.device('cpu' if args.cpu else
                           ('cuda' if torch.cuda.is_available() else 'cpu'))
     print(f'设备: {device}')
 
-    # ---- 1. 加载 checkpoint ----
+    # ---- 1. Load checkpoint ----
     fold_dir = os.path.join(cv_dir, f'fold_{args.fold:02d}_{args.well}')
     ckpt_path = os.path.join(fold_dir, 'best_model.pth')
     if not os.path.isfile(ckpt_path):
@@ -239,7 +239,7 @@ def main():
     print(f'加载 {well_abbr(args.well)} 折模型: epoch={ckpt.get("epoch")}, '
           f'AUPRC_norm={ckpt.get("auprc_norm", float("nan")):.4f}')
 
-    # ---- 2. 加载数据 (按井组织) ----
+    # ---- 2. Load data (organized by well) ----
     print('加载全部数据文件 (按井组织)...')
     labeled_files, unlabeled_files, domain_map = load_all_files(TrainConfig(), device)
     num_domains = len(domain_map)
@@ -251,9 +251,9 @@ def main():
     model.eval()
     print('模型重建完成。')
 
-    # ---- 3. 提取各源特征 (带缓存, 改图无需重跑 GPU) ----
+    # ---- 3. Extract features per source (cached; replotting needs no GPU rerun) ----
     field_names = sorted(n for n, f in labeled_files.items() if not f['is_sim'])
-    set_alias_table(field_names)   # 涉密: 之后图/日志只用 X 编号
+    set_alias_table(field_names)   # Confidential: figures/logs from now on use only X IDs
     sim_names = sorted(n for n, f in labeled_files.items() if f['is_sim'])
     if args.well not in field_names:
         raise ValueError('目标井不在现场井列表中: '
@@ -300,7 +300,7 @@ def main():
         print(f'  提取特征: 仿真数据 '
               f'({len(groups["__simulation__"]["feat_concat"])} 样本, '
               f'{len(sim_names)} 文件)')
-        # 保存缓存
+        # Save cache
         save_kw = {'names': np.array(list(groups.keys()), dtype=object)}
         for nm, g in groups.items():
             save_kw[f'fc_{nm}'] = g['feat_concat']
@@ -310,7 +310,7 @@ def main():
         np.savez(cache_path, **save_kw)
         print(f'  特征缓存已保存: {cache_path}')
 
-    # ---- 4. MMD 分析 (每个源 vs 其余全部) ----
+    # ---- 4. MMD analysis (each source vs all the rest) ----
     print('\n计算 MMD (每个源 vs 其余训练数据)...')
     report = {
         'target_well': args.well,
@@ -330,7 +330,7 @@ def main():
         is_target = (name == args.well)
         tag = 'TARGET' if is_target else ('SIM' if name == '__simulation__' else 'FIELD')
 
-        # 其余数据 = 除本组外全部
+        # Rest of the data = everything except this group
         mask = np.ones(len(group_order), dtype=bool)
         mask[group_order.index(name)] = False
         rest_c = np.concatenate([groups[nn]['feat_concat']
@@ -338,14 +338,14 @@ def main():
         rest_d = np.concatenate([groups[nn]['feat_diff']
                                  for nn in np.array(group_order)[mask]])
 
-        # 参照集固定抽样 (同一 seed, 可比)
+        # Fixed subsampling for the reference set (same seed, comparable)
         rest_c = subsample(rest_c, MMD_REF_SAMPLES, seed=0)
         rest_d = subsample(rest_d, MMD_REF_SAMPLES, seed=0)
 
         prof_c = mmd_profile(g['feat_concat'], rest_c, seed=0)
         prof_d = mmd_profile(g['feat_diff'], rest_d, seed=0)
 
-        # 域分类器置信度
+        # Domain-classifier confidence
         d_top1, d_ent = None, None
         if g['domain_probs'] is not None:
             p = g['domain_probs']
@@ -371,7 +371,7 @@ def main():
             msg += f'  domain_top1={d_top1:.3f}  entropy={d_ent:.3f}'
         print(msg)
 
-    # 结论: 目标井 MMD 是否显著高于其他现场井
+    # Conclusion: is the target well's MMD markedly higher than the other field wells
     others_mmd = [v['mmd_concat']['mmd2_1.0x']
                   for k, v in report['groups'].items()
                   if k != args.well and v['type'] == 'FIELD']
@@ -391,7 +391,7 @@ def main():
           f'{np.mean(others_mmd):.5f} (比值 {ratio:.2f}x)')
     print(f'  {report["conclusion"]["interpretation"]}')
 
-    # ---- 5. MMD 条形图 ----
+    # ---- 5. MMD bar chart ----
     fig, ax = plt.subplots(figsize=(9, 5))
     labels = [well_abbr(k) if k != '__simulation__' else 'Sim'
               for k in report['groups']]
@@ -419,9 +419,9 @@ def main():
     plt.close(fig)
     print(f'[已保存] {mmd_path}')
 
-    # ---- 6. k 近邻距离小提琴图 (域偏移最稳健的度量) ----
-    # 每个源的样本到“其余全部源”的 k-NN 平均距离分布。
-    # 若目标井整体右移 → 其特征“离谁都远” = 特征空间离群。
+    # ---- 6. k-nearest-neighbor distance violin plot (most robust domain-shift measure) ----
+    # Distribution of each source's mean k-NN distance to "all other sources".
+    # If the target well shifts right overall → its features are "far from everyone" = feature-space outlier.
     print('\n计算 k 近邻距离分布 (leave-group-out)...')
     try:
         from sklearn.neighbors import NearestNeighbors
@@ -468,7 +468,7 @@ def main():
             body.set_facecolor(c)
             body.set_edgecolor('white')
             body.set_alpha(0.85 if c == SERIES_COLORS['emphasis'] else 0.5)
-        # y 轴截断于 99 分位, 避免极少数离群点拉爆坐标轴 (小提琴形状才可见)
+        # Truncate the y-axis at the 99th percentile so a few outliers don't blow up the axis (so the violin shape stays visible)
         all_d = np.concatenate(list(knn_dists.values()))
         ymax = float(np.percentile(all_d, 99))
         ymin = 0.0
@@ -498,8 +498,8 @@ def main():
         print(f'  kNN 中位数: 目标井={tgt_knn:.3f} vs 其余现场井均值='
               f'{np.mean(others_knn):.3f} (比值 {knn_ratio:.2f}x)')
 
-    # ---- 7. 二分 t-SNE + 密度等高线 (只看 目标井 vs 训练合并) ----
-    # 只画两类, 用等高线看密度重叠, 避免多类混排的混乱。
+    # ---- 7. Binary t-SNE + density contours (only target well vs pooled training) ----
+    # Plot only two classes and use contours to show density overlap, avoiding clutter from many classes.
     print('\n计算二分 t-SNE (目标井 vs 训练合并)...')
     try:
         from sklearn.manifold import TSNE
@@ -538,7 +538,7 @@ def main():
                    color=SERIES_COLORS['emphasis'], edgecolor='black',
                    linewidths=0.3, label=f'{well_abbr(args.well)} (holdout)',
                    zorder=4)
-        # 密度等高线: 实线=训练, 虚线=目标井
+        # Density contours: solid = training, dashed = target well
         for X, color, ls in [(emb_trn, OKABE_ITO[0], '-'),
                              (emb_tgt, SERIES_COLORS['emphasis'], '--')]:
             try:
@@ -563,7 +563,7 @@ def main():
         plt.close(fig)
         print(f'[已保存] {tsne_path}')
 
-    # ---- 7. 保存报告 ----
+    # ---- 7. Save report ----
     report_path = os.path.join(OUT_DIR, 'domain_shift_report.json')
     with open(report_path, 'w', encoding='utf-8') as f:
         json.dump(report, f, indent=2, ensure_ascii=False)

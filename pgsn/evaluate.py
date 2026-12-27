@@ -1,5 +1,5 @@
 """
-评估与绘图模块 — 对现场井段批量推理并生成 R 值 / log_f 曲线图。
+Evaluation and plotting module — batch inference over field well segments and generation of R / log_f curve plots.
 """
 import os
 import numpy as np
@@ -16,14 +16,14 @@ _sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from well_alias import alias as _well_alias, build_alias  # noqa: E402
 
 
-# 中文字体支持
+# Chinese font support
 plt.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei', 'DejaVu Sans']
 plt.rcParams['axes.unicode_minus'] = False
 
 
 def _load_well_data(file_path: str) -> Tuple[np.ndarray, np.ndarray, Optional[np.ndarray]]:
     """
-    加载单口井的 .npy 数据。
+    Load the .npy data of a single well.
 
     Returns:
         pre_list:  list of (8,400) or np.ndarray (N, 8, 400)
@@ -33,7 +33,7 @@ def _load_well_data(file_path: str) -> Tuple[np.ndarray, np.ndarray, Optional[np
     data = np.load(file_path, allow_pickle=True)
 
     if data.dtype == object:
-        # object array 格式
+        # object array format
         pre_list = np.stack([item[0] for item in data]).astype(np.float32)
         post_list = np.stack([item[1] for item in data]).astype(np.float32)
         if len(data[0]) >= 3:
@@ -41,7 +41,7 @@ def _load_well_data(file_path: str) -> Tuple[np.ndarray, np.ndarray, Optional[np
         else:
             labels = None
     else:
-        # dense 格式 (N, 2, 8, 400)
+        # dense format (N, 2, 8, 400)
         pre_list = data[:, 0].astype(np.float32)
         post_list = data[:, 1].astype(np.float32)
         labels = None
@@ -56,7 +56,7 @@ def evaluate_well(
     batch_size: int = 64,
 ) -> Dict[str, np.ndarray]:
     """
-    对单口井的 .npy 数据做前向推理。
+    Run forward inference on the .npy data of a single well.
 
     Returns:
         {
@@ -112,13 +112,13 @@ def evaluate_well(
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  绘图辅助 — 正样本区域背景标识
+#  Plotting helper — background shading for positive-sample regions
 # ═══════════════════════════════════════════════════════════════════
 
 def _add_positive_regions(ax, depths, labels, color='lightcoral', alpha=0.25):
     """
-    在有标签数据中，为连续正样本 (label=1) 区域绘制半透明背景色块。
-    使用 axvspan 将连续正样本段合并为一个区域。
+    In labeled data, draw semi-transparent background shading for contiguous positive (label=1) regions.
+    Uses axvspan to merge contiguous positive segments into one region.
     """
     if labels is None:
         return
@@ -134,7 +134,7 @@ def _add_positive_regions(ax, depths, labels, color='lightcoral', alpha=0.25):
             while i < n and pos_mask[i]:
                 i += 1
             end = depths[min(i, n - 1)] if i < n else depths[n - 1]
-            # 扩展边界以覆盖相邻点之间的间隙
+            # Extend boundaries to cover the gaps between adjacent points
             if start > depths[0]:
                 start = (start + depths[max(0, np.searchsorted(depths, start) - 1)]) / 2
             if end < depths[-1]:
@@ -145,7 +145,7 @@ def _add_positive_regions(ax, depths, labels, color='lightcoral', alpha=0.25):
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  绘图函数
+#  Plotting functions
 # ═══════════════════════════════════════════════════════════════════
 
 def plot_R_curve(
@@ -158,22 +158,22 @@ def plot_R_curve(
     figsize: Tuple[int, int] = (18, 6),
 ):
     """
-    绘制沿井深的 R 值曲线（已删除概率/置信度子图）。
+    Plot the R-value curve along well depth (probability/confidence subplot removed).
 
     Args:
-        depths:    (N,) 深度索引 (或实际深度值)
+        depths:    (N,) depth indices (or actual depth values)
         R_values:  (N,) R = f_post / f_pre
-        well_name: 井名
-        save_path: 保存路径
-        labels:    可选标签 (0/1 压裂段)
-        threshold: R 值阈值线
+        well_name: well name
+        save_path: save path
+        labels:    optional labels (0/1 fracture segments)
+        threshold: R-value threshold line
     """
     fig, ax = plt.subplots(1, 1, figsize=figsize)
 
-    # 正样本区域背景标识
+    # Background shading for positive-sample regions
     _add_positive_regions(ax, depths, labels)
 
-    # R 值曲线
+    # R-value curve
     ax.plot(depths, R_values, 'b-', linewidth=0.8, alpha=0.8, label='R = f_post / f_pre')
     ax.axhline(y=1.0, color='gray', linestyle='--', linewidth=1.0, alpha=0.5, label='R = 1')
     ax.axhline(y=threshold, color='red', linestyle='--', linewidth=1.0, alpha=0.7,
@@ -186,7 +186,7 @@ def plot_R_curve(
     ax.set_yscale('log')
     ax.yaxis.set_major_locator(MaxNLocator(integer=False))
 
-    # 标注真实压裂段散点
+    # Mark true fracture segments as scatter points
     if labels is not None:
         pos_mask = labels >= 0.5
         if pos_mask.any():
@@ -210,22 +210,22 @@ def plot_log_f_curve(
     figsize: Tuple[int, int] = (18, 6),
 ):
     """
-    绘制沿井深的对数 f 值曲线 (仅压前/压后对比)，含正样本区域背景标识。
+    Plot log f-value curves along well depth (pre/post comparison only), with background shading for positive regions.
 
     Args:
-        depths:      (N,) 深度索引
+        depths:      (N,) depth indices
         log_f_pre:   (N,) log(f_pre)
         log_f_post:  (N,) log(f_post)
-        well_name:   井名
-        save_path:   保存路径
-        labels:      可选标签
+        well_name:   well name
+        save_path:   save path
+        labels:      optional labels
     """
     fig, ax = plt.subplots(1, 1, figsize=figsize)
 
-    # 正样本区域背景标识
+    # Background shading for positive-sample regions
     _add_positive_regions(ax, depths, labels)
 
-    # log_f 曲线: 压前 vs 压后
+    # log_f curves: pre vs post
     ax.plot(depths, log_f_pre, 'b-', linewidth=0.8, alpha=0.9, label='log(f_pre) 压前')
     ax.plot(depths, log_f_post, 'r-', linewidth=0.8, alpha=0.9, label='log(f_post) 压后')
     ax.set_ylabel('log(f)', fontsize=12)
@@ -234,7 +234,7 @@ def plot_log_f_curve(
     ax.legend(loc='upper right', fontsize=9)
     ax.grid(True, alpha=0.3)
 
-    # 正样本散点叠加
+    # Overlay positive-sample scatter points
     if labels is not None:
         pos_mask = labels >= 0.5
         if pos_mask.any():
@@ -247,7 +247,7 @@ def plot_log_f_curve(
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  合并绘图 — 对数f曲线 (上) + R值曲线 (下)
+#  Combined plot — log f curve (top) + R-value curve (bottom)
 # ═══════════════════════════════════════════════════════════════════
 
 def plot_combined_curve(
@@ -261,20 +261,20 @@ def plot_combined_curve(
     figsize: Tuple[int, int] = (18, 9),
 ):
     """
-    合并绘制对数 f 曲线 (上) + R 值曲线 (下)，含正样本区域背景标识。
+    Plot the log f curve (top) and R-value curve (bottom) together, with background shading for positive regions.
 
     Args:
-        depths:      (N,) 深度索引
+        depths:      (N,) depth indices
         log_f_pre:   (N,) log(f_pre)
         log_f_post:  (N,) log(f_post)
         R_values:    (N,) R = f_post / f_pre
-        well_name:   井名
-        save_path:   保存路径
-        labels:      可选标签 (0/1 压裂段)
+        well_name:   well name
+        save_path:   save path
+        labels:      optional labels (0/1 fracture segments)
     """
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=figsize, sharex=True)
 
-    # ---- 上图: 对数 f 曲线 (压前/压后) ----
+    # ---- Top: log f curves (pre/post) ----
     _add_positive_regions(ax1, depths, labels)
     ax1.plot(depths, log_f_pre, 'b-', linewidth=0.8, alpha=0.9, label='log(f_pre) 压前')
     ax1.plot(depths, log_f_post, 'r-', linewidth=0.8, alpha=0.9, label='log(f_post) 压后')
@@ -283,7 +283,7 @@ def plot_combined_curve(
     ax1.legend(loc='upper right', fontsize=9)
     ax1.grid(True, alpha=0.3)
 
-    # ---- 下图: log(R) 曲线 ----
+    # ---- Bottom: log(R) curve ----
     _add_positive_regions(ax2, depths, labels)
     log_R = log_f_post - log_f_pre
     ax2.plot(depths, log_R, 'b-', linewidth=0.8, alpha=0.9, label='log(R) = log(f_post) - log(f_pre)')
@@ -293,7 +293,7 @@ def plot_combined_curve(
     ax2.legend(loc='upper right', fontsize=9)
     ax2.grid(True, alpha=0.3)
 
-    # 正样本散点叠加
+    # Overlay positive-sample scatter points
     if labels is not None:
         pos_mask = labels >= 0.5
         if pos_mask.any():
@@ -309,7 +309,7 @@ def plot_combined_curve(
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  批量评估入口
+#  Batch evaluation entry point
 # ═══════════════════════════════════════════════════════════════════
 
 def batch_evaluate_and_plot(
@@ -321,26 +321,26 @@ def batch_evaluate_and_plot(
     logger=None,
 ):
     """
-    对多个目录下的井段数据批量评估并绘图，同时输出每口井的 AUPRC / AUPRC_norm。
+    Batch-evaluate and plot well-segment data from multiple directories, and output AUPRC / AUPRC_norm per well.
 
-    对每个 .npy 文件:
-      1. 前向推理得到 R, log_f 等
-      2. 如有标签，计算 per-well AUPRC 和 AUPRC_norm
-      3. 绘制合并曲线图并保存至 save_dir
+    For each .npy file:
+      1. Forward inference to obtain R, log_f, etc.
+      2. If labeled, compute per-well AUPRC and AUPRC_norm
+      3. Plot the combined curve and save it to save_dir
 
     Args:
-        model:       训练好的模型
-        data_dirs:   数据目录列表
-        save_dir:    图像输出目录
-        device:      推理设备
-        file_pattern: 文件匹配模式
-        logger:      可选 logging.Logger, 传入后评估结果同步写入日志文件
+        model:       trained model
+        data_dirs:   list of data directories
+        save_dir:    image output directory
+        device:      inference device
+        file_pattern: file matching pattern
+        logger:      optional logging.Logger; if passed, evaluation results are also written to the log file
     """
     os.makedirs(save_dir, exist_ok=True)
     import glob
 
     def _log(msg: str):
-        """同时输出到控制台和日志 (若 logger 存在)。"""
+        """Output to both console and log (if logger exists)."""
         print(msg)
         if logger is not None:
             logger.info(msg)
@@ -351,12 +351,12 @@ def batch_evaluate_and_plot(
         all_files.extend(glob.glob(pattern))
 
     all_files = sorted(all_files)
-    # 涉密: 井名一律匿名化 (图题 / 图像文件名 / 日志)
+    # Confidential: anonymize all well names (plot titles / image filenames / logs)
     alias_table = build_alias(
         [os.path.splitext(os.path.basename(fp))[0] for fp in all_files])
     _log(f"\n批量评估: 共 {len(all_files)} 个井段数据文件")
 
-    # ---- 收集每口井的指标 ----
+    # ---- Collect metrics per well ----
     well_metrics = []  # list of dict
 
     n_plotted = 0
@@ -373,7 +373,7 @@ def batch_evaluate_and_plot(
 
         depths = np.arange(result['n_samples'])
 
-        # ---- 如有标签，计算 per-well 指标 ----
+        # ---- If labeled, compute per-well metrics ----
         labels = result.get('labels')
         if labels is not None and len(np.unique(labels)) >= 2:
             score = (result['confidence'] + 1.0) / 2.0  # confidence ∈ (−1,1) → [0,1]
@@ -393,7 +393,7 @@ def batch_evaluate_and_plot(
         elif labels is not None:
             _log(f"    单类别，跳过 AUPRC 计算")
 
-        # 合并图: 对数f曲线 + R值曲线
+        # Combined plot: log f curve + R-value curve
         combined_path = os.path.join(save_dir, f'{disp_name}.png')
         plot_combined_curve(
             depths,
@@ -404,7 +404,7 @@ def batch_evaluate_and_plot(
 
         n_plotted += 1
 
-    # ---- 汇总输出 ----
+    # ---- Summary output ----
     if well_metrics:
         avg_auprc = np.mean([m['AUPRC'] for m in well_metrics])
         avg_norm = np.mean([m['AUPRC_norm'] for m in well_metrics])
@@ -413,7 +413,7 @@ def batch_evaluate_and_plot(
         _log(f"  AUPRC      = {avg_auprc:.4f}")
         _log(f"  AUPRC_norm = {avg_norm:.4f}")
         _log(f"{'='*60}\n")
-        # 逐井明细
+        # Per-well details
         _log(f"{'井名':<30s} {'样本数':>6s} {'AUPRC':>8s} {'AUPRC_norm':>10s} {'pos_rate':>9s}")
         _log('-' * 70)
         for m in well_metrics:

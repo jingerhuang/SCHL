@@ -18,11 +18,11 @@ def main():
                         fileList[j], fileList[j+1] = fileList[j+1], fileList[j]
                         fileNum[j], fileNum[j+1] = fileNum[j+1], fileNum[j]
             outData:list[np.ndarray,np.ndarray,float] = []
-            # 压裂样本: 不同饱和度配对 (低→高)，label=1
+            # Fractured samples: pair different saturations (low -> high), label=1
             for i in range(len(fileList)):
                 for j in range(i+1, len(fileList)):
                     outData.append([np.load(os.path.join(dirPath, fileList[i])), np.load(os.path.join(dirPath, fileList[j])), 1])
-            # 非压裂样本: 同一数据放压前压后 (无变化)，label=0
+            # Non-fractured samples: use the same data before and after (no change), label=0
             for i in range(len(fileList)):
                 data = np.load(os.path.join(dirPath, fileList[i]))
                 outData.append([data, data, 0])

@@ -1,28 +1,28 @@
 """
-数据集可视化示例脚本
+Dataset visualization example script
 
-演示如何使用DatasetVisualizer进行数据可视化
+Demonstrates how to use DatasetVisualizer for data visualization
 """
 
 import os
 import sys
 
-# 添加项目根目录到路径
+# Add the project root to the path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-# 添加项目根目录到路径
+# Add the project root to the path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from visualization import DatasetVisualizer
 
 
 def example_basic_usage():
-    """基本使用示例"""
+    """Basic usage example"""
     print("="*80)
     print("示例1: 基本使用 - 可视化所有数据集")
     print("="*80)
     
     visualizer = DatasetVisualizer(save_dir='logs/visualization')
     
-    # 仿真数据
+    # Simulation data
     sim_path = 'data/processed_cross_domain/cross_domain_calibration_data.npz'
     if os.path.exists(sim_path):
         print("\n[1/4] 可视化仿真数据集...")
@@ -30,7 +30,7 @@ def example_basic_usage():
     else:
         print(f"\n跳过: 文件不存在 - {sim_path}")
     
-    # 现场数据
+    # Field data
     field_path = 'data/processed_field/field_fracture_data.npz'
     if os.path.exists(field_path):
         print("\n[2/4] 可视化现场成对数据集...")
@@ -38,7 +38,7 @@ def example_basic_usage():
     else:
         print(f"\n跳过: 文件不存在 - {field_path}")
     
-    # 统计信息
+    # Statistics
     if os.path.exists(sim_path):
         print("\n[3/4] 仿真数据统计信息...")
         visualizer.visualize_statistics(sim_path, dataset_type='simulation')
@@ -51,7 +51,7 @@ def example_basic_usage():
 
 
 def example_single_sample():
-    """单样本可视化示例"""
+    """Single-sample visualization example"""
     print("\n" + "="*80)
     print("示例2: 单样本波形可视化")
     print("="*80)
@@ -65,13 +65,13 @@ def example_single_sample():
         print(f"跳过: 文件不存在 - {sim_path}")
         return
     
-    # 加载数据
+    # Load data
     data = np.load(sim_path, allow_pickle=True)
     
-    # 选择几个有代表性的样本
+    # Select a few representative samples
     labels = data['labels_float']
     
-    # 找低、中、高压裂指数的样本
+    # Find samples with low, medium, and high fracture index
     low_idx = np.argmin(labels)
     high_idx = np.argmax(labels)
     mid_idx = np.argmin(np.abs(labels - 0.5))
@@ -88,7 +88,7 @@ def example_single_sample():
             data=waveform,
             fracture_index=fi,
             title=title,
-            channel_indices=[0, 1, 2, 3],  # 只显示前4个通道
+            channel_indices=[0, 1, 2, 3],  # Show only the first 4 channels
             save=True,
             filename=f'sample_{title.replace(" ", "_").lower()}.png'
         )
@@ -97,7 +97,7 @@ def example_single_sample():
 
 
 def example_channel_comparison():
-    """通道对比示例"""
+    """Channel comparison example"""
     print("\n" + "="*80)
     print("示例3: 多通道波形对比")
     print("="*80)
@@ -113,7 +113,7 @@ def example_channel_comparison():
     
     data = np.load(sim_path, allow_pickle=True)
     
-    # 选择一个样本
+    # Select one sample
     sample_idx = 0
     waveform = data['data'][sample_idx]
     fi = data['labels_float'][sample_idx]
@@ -123,7 +123,7 @@ def example_channel_comparison():
         data=waveform,
         fracture_index=fi,
         title=f'Sample {sample_idx} - All Channels',
-        channel_indices=list(range(8)),  # 所有通道
+        channel_indices=list(range(8)),  # All channels
         save=True,
         filename=f'sample_{sample_idx}_all_channels.png'
     )
@@ -132,13 +132,13 @@ def example_channel_comparison():
 
 
 def main():
-    """运行所有示例"""
+    """Run all examples"""
     print("\n" + "="*80)
     print("SCHL 数据集可视化示例")
     print("="*80)
     
     try:
-        # 运行示例
+        # Run the examples
         example_basic_usage()
         example_single_sample()
         example_channel_comparison()

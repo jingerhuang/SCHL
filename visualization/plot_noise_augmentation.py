@@ -1,29 +1,29 @@
 """
-噪声增强波形可视化（单张 2x6 竖排汇总图）
+Noise-augmentation waveform visualization (single 2x6 vertical summary panel)
 ==========================================
-使用 `seismic/seismic_class.py` 加载仿真波形数据
-(`data/simulation/砂岩_地层水_1.0.csv`)，按 `pgsn/config.py` 的配置调用
-`pgsn/noise_augmentation.py` 中的噪声增强模块分别加噪，
-仅取第一通道，全部子图汇总到一张 2x6 竖排图中：
+Loads simulated waveform data using `seismic/seismic_class.py`
+(`data/simulation/砂岩_地层水_1.0.csv`), calls the noise augmentation module in
+`pgsn/noise_augmentation.py` with the configuration from `pgsn/config.py` to apply each augmentation separately,
+using only the first channel, and assembles all subplots into one 2x6 vertical summary figure:
 
-  - 第 0 排：左 = 原始波形（第一通道），右 = 图例（黑 = 原始，红 = 加噪后）；
-  - 第 1-4 排：左 = 原始波形叠合加噪波形，右 = 主波至相同时窗局部放大；
-  - 第 5 排：左 = 波形叠合（频域遮罩后），右 = 遮罩频带局部放大频谱；
-  - 1-5 排顺序：幅值依赖、幅度缩放、时序扭曲、时域抖动、频域遮罩；
-  - 不再绘制全加噪与通道遮盖加噪；
-  - 线条颜色统一：红 = 加噪后，黑 = 原始；
-  - 字体 Times New Roman，字号与图幅尺寸匹配。
+  - Row 0: left = original waveform (first channel), right = legend (black = original, red = noisy);
+  - Rows 1-4: left = original waveform overlaid with noisy waveform, right = zoomed view of the same time window around the main arrival;
+  - Row 5: left = overlaid waveforms (after frequency-band masking), right = zoomed spectrum of the masked band;
+  - Row order 1-5: amplitude dependent, amplitude scaling, time warping, time jitter, frequency band masking;
+  - Full noise augmentation and channel dropout are no longer plotted;
+  - Unified line colors: red = noisy, black = original;
+  - Font Times New Roman, font sizes matched to figure size.
 
-示意性显示优化（针对训练级增强强度肉眼难辨的问题）：
-  - 左列波形子图使用完整 0-8 ms 时窗并顶满首尾边框；
-  - USE_DEMO_INTENSITY=True 时放大增强强度仅供示意
-    （概率参数仍取自 pgsn/config.py；置 False 恢复模块默认训练强度）。
+Illustrative display optimization (because training-level augmentation strength is hard to see by eye):
+  - Left-column waveform subplots use the full 0-8 ms time window and fill the frame edge to edge;
+  - When USE_DEMO_INTENSITY=True, augmentation strength is amplified for illustration only
+    (probability parameters still come from pgsn/config.py; set False to restore the module's default training strength).
 
-输出: `visualization/outputs/noise_augmentation/fig_noise_augmentation_panel`
-    - .tif : 600 dpi, LZW 压缩（期刊投稿用, Times New Roman 字体）
-    - .png : 300 dpi 预览
+Output: `visualization/outputs/noise_augmentation/fig_noise_augmentation_panel`
+    - .tif : 600 dpi, LZW compression (for journal submission, Times New Roman font)
+    - .png : 300 dpi preview
 
-运行: 在项目根目录下执行 `python visualization/plot_noise_augmentation.py`
+Run: from the project root, `python visualization/plot_noise_augmentation.py`
 """
 
 import os
@@ -37,7 +37,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
-# 项目根目录加入 path, 以便导入 pgsn / seismic 模块
+# Add the project root to path so pgsn / seismic modules can be imported
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
@@ -45,8 +45,8 @@ from seismic.seismic_class import seismicData
 from pgsn.noise_augmentation import AdvancedNoiseAugmentor
 from pgsn.config import TrainConfig
 
-# ---------- 全局绘图配置 (期刊风格: Times New Roman / 刻度朝内 / 600 dpi) ----------
-# 图幅约 7.2 in 宽，字号按此宽度标定，保证图与文字的尺寸关系
+# ---------- Global plot configuration (journal style: Times New Roman / inward ticks / 600 dpi) ----------
+# Figure width ~7.2 in; font sizes calibrated to this width so text scales with the figure
 plt.rcParams.update({
     'font.family': 'serif',
     'font.serif': ['Times New Roman', 'DejaVu Serif'],
@@ -73,29 +73,29 @@ plt.rcParams.update({
     'legend.frameon': False,
 })
 
-# 线条颜色：黑 = 原始，红 = 加噪后
+# Line colors: black = original, red = noisy
 CLEAN_COLOR = 'black'
 NOISY_COLOR = 'red'
-CH = 0                      # 全部子图仅使用第一通道
-ZOOM_HALF_MS = 0.2        # 时域放大图半时窗 (ms)，各行共用同一时窗
+CH = 0                      # All subplots use only the first channel
+ZOOM_HALF_MS = 0.2        # Half-window (ms) of the time-domain zoom; all rows share the same window
 
 DATA_CSV = os.path.join(ROOT, 'data', 'simulation', '砂岩_地层水_1.0.csv')
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                        'outputs', 'noise_augmentation')
 
-# ---- 示意性显示优化 ----
-# 训练级强度参数极弱（幅值噪声 std=0.005、缩放 ±5%、抖动 ±5 点），
-# 在论文示意图尺寸下差异几乎不可见，故默认放大强度仅供示意。
+# ---- Illustrative display optimization ----
+# Training-level strength parameters are very weak (amplitude noise std=0.005, scaling ±5%, jitter ±5 samples),
+# so differences are almost invisible at paper-figure size; thus the strength is amplified by default for illustration.
 USE_DEMO_INTENSITY = True
 DEMO_INTENSITY = {
-    'amplitude_noise_base_std': 0.05,          # 模块默认 0.005
-    'time_warping_factor': 0.07,               # 模块默认 0.05
-    'time_jitter_range': 10,                   # 模块默认 5
-    'amplitude_scaling_range': (0.7, 1.4),   # 模块默认 (0.95, 1.05)
+    'amplitude_noise_base_std': 0.05,          # module default 0.005
+    'time_warping_factor': 0.07,               # module default 0.05
+    'time_jitter_range': 10,                   # module default 5
+    'amplitude_scaling_range': (0.7, 1.4),   # module default (0.95, 1.05)
 }
-# 频带掩蔽示意不用随机/比例掩带：main 将掩带固定为 3.5±0.5 kHz（见 DemoMaskAugmentor）
+# For the band-masking illustration, no random/proportional band is used: main fixes the band at 3.5±0.5 kHz (see DemoMaskAugmentor)
 
-# 1-5 排: 方法名 -> (行标签, 面板类型 'time'=时域放大, 'spectrum'=频谱放大)
+# Rows 1-5: method name -> (row label, panel type 'time'=time-domain zoom, 'spectrum'=spectrum zoom)
 AUGMENT_CASES = [
     ('amplitude_dependent_noise', 'Amplitude dependent', 'time'),
     ('amplitude_scaling',         'Amplitude scaling',   'time'),
@@ -108,7 +108,7 @@ PANEL_TAG = list('abcdef')
 
 
 def load_waveform_tensor(csv_path, device):
-    """加载仿真波形并归一化为 (1, C, L) tensor（全局最大绝对值归一化）。"""
+    """Load simulated waveforms and normalize to a (1, C, L) tensor (global max-abs normalization)."""
     sd = seismicData(csv_path)
     time = np.asarray(sd.getTime(), dtype=np.float64)
     data = np.stack([np.asarray(sd.getData(i), dtype=np.float64)
@@ -119,10 +119,10 @@ def load_waveform_tensor(csv_path, device):
 
 
 def build_augmentor(cfg, demo=USE_DEMO_INTENSITY):
-    """按 pgsn/config.py 的噪声概率参数构造增强器。
+    """Build the augmentor with the noise probability parameters from pgsn/config.py.
 
-    demo=True 时放大强度参数仅供示意（见 DEMO_INTENSITY）；
-    demo=False 使用模块默认的训练级强度。
+    When demo=True, strength parameters are amplified for illustration only (see DEMO_INTENSITY);
+    demo=False uses the module's default training-level strength.
     """
     kwargs = dict(
         amplitude_noise_prob=cfg.amplitude_noise_prob,
@@ -138,11 +138,11 @@ def build_augmentor(cfg, demo=USE_DEMO_INTENSITY):
 
 
 class DemoMaskAugmentor(AdvancedNoiseAugmentor):
-    """示意专用子类：将频带掩蔽固定到信号主带中部，呈现真实带阻缺口。
+    """Illustration-only subclass: fixes frequency-band masking to the middle of the signal's main band to show a real band-stop notch.
 
-    父类为随机起点；本数据能量集中于 1-6 kHz，若掩带过宽或起点偏低，
-    会把信号剩余高频全部覆盖而退化为“低通”观感。此处固定起点 bin
-    （demo_mask_bin，由 main 按目标低频换算），其余与父类完全一致。
+    The parent class uses a random start; for this data the energy is concentrated at 1-6 kHz, so if the mask band is too wide or starts too low,
+    it covers all remaining high frequencies and degrades into a "low-pass" look. Here the start bin is fixed
+    (demo_mask_bin, converted by main from the target low frequency), with everything else identical to the parent class.
     """
     demo_mask_bin = None
     demo_mask_width = None
@@ -169,14 +169,14 @@ class DemoMaskAugmentor(AdvancedNoiseAugmentor):
 
 
 def compute_zoom(time_ms, x, y_list):
-    """计算第 1-4 排共用的时域放大时窗与统一纵轴范围。
+    """Compute the time-domain zoom window and unified vertical range shared by rows 1-4.
 
-    时窗取原始波形主峰 ±ZOOM_HALF_MS；纵轴按该窗内全部曲线联合取值，
-    保证各排放大图完全同窗同尺度，便于横向对比。
+    The window is the original waveform main peak ±ZOOM_HALF_MS; the vertical range is the joint range of all curves in that window,
+    ensuring all rows' zoom panels share the same window and scale for horizontal comparison.
     """
     t_peak = time_ms[int(np.argmax(np.abs(x)))]
     w0, w1 = t_peak - ZOOM_HALF_MS, t_peak + ZOOM_HALF_MS
-    # print(f'时域放大时窗: {w0:.2f} - {w1:.2f} ms')
+    # print(f'Time-domain zoom window: {w0:.2f} - {w1:.2f} ms')
     w0,w1 = int(w0*10)/10,int(w1*10)/10
     m = (time_ms >= w0) & (time_ms <= w1)
     lo = min(float(x[m].min()),
@@ -188,25 +188,25 @@ def compute_zoom(time_ms, x, y_list):
 
 
 def style_time_axes(ax):
-    """时域子图统一样式：隐藏 y 刻度、统一纵轴范围。"""
+    """Unified style for time-domain subplots: hide y ticks, unify vertical range."""
     ax.set_yticks([])
     ax.set_ylim(-1.18, 1.18)
 
 
 def draw_original_row(ax, time_ms, x):
-    """第 0 排左：第一通道原始波形（完整 0-8 ms 时窗）。"""
+    """Row 0 left: first-channel original waveform (full 0-8 ms time window)."""
     ax.plot(time_ms, x, color=CLEAN_COLOR, linewidth=1.0)
     ax.set_xlim(time_ms[0], time_ms[-1])
     style_time_axes(ax)
 
 
 def draw_legend_row(ax):
-    """第 0 排右：图例（黑 = 原始，红 = 加噪后）。"""
+    """Row 0 right: legend (black = original, red = noisy)."""
     handles = [
         Line2D([0], [0], color=CLEAN_COLOR, linewidth=1.6, label='Original'),
         Line2D([0], [0], color=NOISY_COLOR, linewidth=1.0, label='Noisy'),
     ]
-    ax.add_line(Line2D([], [], visible=False))  # 占位，保证 autoscale 正常
+    ax.add_line(Line2D([], [], visible=False))  # Placeholder to keep autoscale working
     ax.legend(handles=handles, loc='center', fontsize=13,
               handlelength=3.0, borderaxespad=0.0,
               frameon=True, edgecolor='black', framealpha=1.0)
@@ -217,7 +217,7 @@ def draw_legend_row(ax):
 
 
 def draw_time_row(axl, axr, time_ms, x, y, zoom):
-    """第 1-4 排：左 = 波形叠合（完整时窗），右 = 相同时窗局部放大。"""
+    """Rows 1-4: left = overlaid waveforms (full time window), right = zoomed view of the same time window."""
     axl.plot(time_ms, x, color=CLEAN_COLOR, linewidth=1.3, zorder=2)
     axl.plot(time_ms, y, color=NOISY_COLOR, linewidth=0.7, zorder=3)
     axl.set_xlim(time_ms[0], time_ms[-1])
@@ -234,7 +234,7 @@ def draw_time_row(axl, axr, time_ms, x, y, zoom):
 
 def draw_spectrum_row(axl, axr, time_ms, x, y,
                       f_max_khz=8.0, zoom_band=(2, 5)):
-    """第 5 排：左 = 波形叠合（完整时窗），右 = 遮罩频带局部放大幅值谱。"""
+    """Row 5: left = overlaid waveforms (full time window), right = zoomed magnitude spectrum of the masked band."""
     axl.plot(time_ms, x, color=CLEAN_COLOR, linewidth=1.3, zorder=2)
     axl.plot(time_ms, y, color=NOISY_COLOR, linewidth=0.7, zorder=3)
     axl.set_xlim(time_ms[0], time_ms[-1])
@@ -262,7 +262,7 @@ def draw_spectrum_row(axl, axr, time_ms, x, y,
 
 
 def save_figure(fig, out_base):
-    """保存期刊级 TIF (600 dpi, LZW) 与预览 PNG (300 dpi)。"""
+    """Save journal-quality TIF (600 dpi, LZW) and preview PNG (300 dpi)."""
     tif_path = out_base + '.tif'
     png_path = out_base + '.png'
     fig.savefig(tif_path, dpi=600, pil_kwargs={'compression': 'tiff_lzw'})
@@ -290,7 +290,7 @@ def main():
     aug = build_augmentor(cfg)
     if USE_DEMO_INTENSITY:
         print('注意: 使用放大后的示意强度 (USE_DEMO_INTENSITY=True)')
-        # 将频带掩蔽固定为 3.5±0.5 kHz（3.0–4.0 kHz），呈现真实带阻缺口
+        # Fix frequency-band masking at 3.5±0.5 kHz (3.0-4.0 kHz) to show a real band-stop notch
         dt_s = (time_ms[1] - time_ms[0]) * 1e-3
         df_hz = 1.0 / (len(time_ms) * dt_s)
         aug.demo_mask_bin = int(round(3000.0 / df_hz))
@@ -298,25 +298,25 @@ def main():
 
     x_ch = x.squeeze(0).cpu().numpy()[CH]
 
-    # ---- 逐行加噪（不对 y 独立归一化，与 x 保持同一尺度） ----
+    # ---- Apply augmentation row by row (y is not normalized separately, keeping the same scale as x) ----
     noisy = []
     for method_name, _label, _kind in AUGMENT_CASES:
         y = getattr(aug, method_name)(x)
         noisy.append(y.squeeze(0).cpu().numpy()[CH])
 
-    zoom = compute_zoom(time_ms, x_ch, noisy[:4])  # 时域行共用同一时窗/尺度
+    zoom = compute_zoom(time_ms, x_ch, noisy[:4])  # Time-domain rows share the same window/scale
 
-    # ---- 2x6 竖排汇总图 ----
+    # ---- 2x6 vertical summary figure ----
     fig, axes = plt.subplots(
         6, 2, figsize=(7.4, 10.2), sharex=False,
         gridspec_kw={'width_ratios': [4, 1.0],
                      'wspace': 0.07, 'hspace': 0.3})
 
-    # 第 0 排：左 = 原始波形，右 = 图例
+    # Row 0: left = original waveform, right = legend
     draw_original_row(axes[0, 0], time_ms, x_ch)
     draw_legend_row(axes[0, 1])
 
-    # 第 1-5 排
+    # Rows 1-5
     for r, (_method, _label, kind) in enumerate(AUGMENT_CASES, start=1):
         axl, axr = axes[r]
         y_ch = noisy[r - 1]
@@ -325,10 +325,10 @@ def main():
         else:
             draw_spectrum_row(axl, axr, time_ms, x_ch, y_ch)
 
-    # 先定布局，再按最终坐标放置行标签与子图编号
+    # Set the layout first, then place row labels and panel tags using the final coordinates
     fig.subplots_adjust(left=0.078, right=0.99, top=0.975, bottom=0.052)
 
-    # 行标签（每排左侧）与子图编号
+    # Row labels (left of each row) and panel tags
     for r in range(6):
         pos = axes[r, 0].get_position()
         fig.text(0.030, (pos.y0 + pos.y1) / 2, ROW_LABELS[r],
@@ -336,7 +336,7 @@ def main():
         fig.text(0.008, pos.y1 + 0.010,
                  f'({PANEL_TAG[r]})', fontsize=11)
 
-    # 底排坐标轴标签：左列时域，右列第 5 排为频谱
+    # Bottom-row axis labels: left column is time domain, right column row 5 is spectrum
     axes[5, 0].set_xlabel('Time (ms)')
     # axes[5, 0].set_ylabel('Normalized amplitude')
     axes[5, 1].set_xlabel('Frequency (kHz)')

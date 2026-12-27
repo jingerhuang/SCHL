@@ -4,7 +4,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 class GradientReversalFunction(torch.autograd.Function):
-    """梯度反转层: 前向恒等, 反向乘 −λ。用于域对抗训练。"""
+    """Gradient reversal layer: identity in the forward pass, multiplied by −λ in the backward pass. Used for domain-adversarial training."""
     @staticmethod
     def forward(ctx, x, lambda_):
         ctx.lambda_ = lambda_
@@ -12,16 +12,16 @@ class GradientReversalFunction(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, grad_output):
-        # 反向传播: 梯度取反并乘以 λ
+        # Backward pass: negate the gradient and multiply by λ
         return grad_output.neg() * ctx.lambda_, None
 
 
 def grad_reverse(x, lambda_=1.0):
-    """便捷函数: 对输入 x 应用梯度反转。"""
+    """Convenience function: apply gradient reversal to input x."""
     return GradientReversalFunction.apply(x, lambda_)
 
 class DomainClassifier(nn.Module):
-    """轻量域分类器: 两层MLP+GRL, 判断样本来自哪个数据源。"""
+    """Lightweight domain classifier: two-layer MLP + GRL, predicts which data source a sample comes from."""
     def __init__(self, input_dim, num_domains, hidden_dim=64, dropout=0.3):
         super().__init__()
         self.net = nn.Sequential(
@@ -33,7 +33,7 @@ class DomainClassifier(nn.Module):
         )
 
     def forward(self, x, grl_lambda=1.0):
-        """x: (B, input_dim) → (B, num_domains)。"""
+        """x: (B, input_dim) → (B, num_domains)."""
         x = grad_reverse(x, grl_lambda)
         return self.net(x)
 
@@ -50,11 +50,11 @@ class RMSNorm(nn.Module):
 
 
 class HybridEncoderBlock(nn.Module):
-    """混合编码块: 空洞Conv + MHA + SwiGLU FFN, 含LayerScale。输入/输出: (B, L, dim)。"""
+    """Hybrid encoder block: dilated Conv + MHA + SwiGLU FFN, with LayerScale. Input/output: (B, L, dim)."""
     def __init__(self, dim, num_heads=4, drop_path=0.1, mlp_ratio=4.0):
         super().__init__()
 
-        # ---- CNN 分支 (Depthwise Dilated Conv) ----
+        # ---- CNN branch (Depthwise Dilated Conv) ----
         self.local_cnn = nn.Sequential(
             nn.Conv1d(dim, dim, kernel_size=7, padding=6, dilation=2, groups=dim),
             nn.BatchNorm1d(dim),
@@ -62,7 +62,7 @@ class HybridEncoderBlock(nn.Module):
             nn.Conv1d(dim, dim, kernel_size=1),
         )
 
-        # ---- Attention 分支 ----
+        # ---- Attention branch ----
         self.norm1 = RMSNorm(dim)
         self.attn = nn.MultiheadAttention(
             embed_dim=dim, num_heads=num_heads, batch_first=True,
@@ -70,7 +70,7 @@ class HybridEncoderBlock(nn.Module):
         self.ls_cnn = nn.Parameter(torch.ones(dim) * 0.1)
         self.ls_attn = nn.Parameter(torch.ones(dim) * 0.1)
 
-        # ---- SwiGLU FFN 分支 ----
+        # ---- SwiGLU FFN branch ----
         self.norm2 = RMSNorm(dim)
         mlp_hidden = int(mlp_ratio * dim * 2.0 / 3.0)
         self.w1 = nn.Linear(dim, mlp_hidden, bias=False)
@@ -82,17 +82,17 @@ class HybridEncoderBlock(nn.Module):
         self.drop_path = nn.Dropout(drop_path) if drop_path > 0.0 else nn.Identity()
 
     def forward(self, x):
-        # 1) CNN 分支
+        # 1) CNN branch
         cnn_out = x.transpose(1, 2)
         cnn_out = self.local_cnn(cnn_out).transpose(1, 2)
         x = x + self.drop_path(cnn_out * self.ls_cnn)
 
-        # 2) Attention 分支
+        # 2) Attention branch
         x_norm = self.norm1(x)
         attn_out, _ = self.attn(x_norm, x_norm, x_norm)
         x = x + self.drop_path(attn_out * self.ls_attn)
 
-        # 3) SwiGLU FFN 分支
+        # 3) SwiGLU FFN branch
         x_norm2 = self.norm2(x)
         ffn_out = self.w2(F.silu(self.w1(x_norm2)) * self.w3(x_norm2))
         x = x + self.drop_path(ffn_out * self.ls_ffn)
@@ -101,7 +101,7 @@ class HybridEncoderBlock(nn.Module):
 
 
 class AdaptiveFusionPool(nn.Module):
-    """自适应融合池化：Avg+Max 拼接投影，序列 (B, L, dim) -> (B, dim)。"""
+    """Adaptive fusion pooling: concatenate Avg+Max and project; sequence (B, L, dim) -> (B, dim)."""
     def __init__(self, dim):
         super().__init__()
         self.pool_proj = nn.Linear(dim * 2, dim, bias=False)
@@ -115,8 +115,8 @@ class AdaptiveFusionPool(nn.Module):
 
 class ChannelGate(nn.Module):
     """
-    通道级自适应门控(SE-like)：dim → dim//reduction → dim → Sigmoid，
-    自动学习压裂敏感通道并重标定特征 (B, dim)。
+    Channel-wise adaptive gating (SE-like): dim → dim//reduction → dim → Sigmoid,
+    automatically learns fracture-sensitive channels and recalibrates features (B, dim).
     """
     def __init__(self, dim, reduction=4):
         super().__init__()
@@ -134,16 +134,16 @@ class ChannelGate(nn.Module):
 
 
 class LightweightPhysicsExtractor(nn.Module):
-    """8ch原始波形→56ch物理特征(raw/RMS/Hilbert包络/瞬时频率等)。"""
+    """8ch raw waveform → 56ch physical features (raw/RMS/Hilbert envelope/instantaneous frequency, etc.)."""
     def __init__(self, dt=0.000036, signal_length=400):
         super().__init__()
         self.dt = dt
         self.size = 56
         self.signal_length = signal_length
-        # RMS 平滑卷积核 (21点滑动窗口)
+        # RMS smoothing convolution kernel (21-point sliding window)
         rms_kernel = torch.ones(1, 1, 21) / 21
         self.register_buffer('rms_kernel', rms_kernel)
-        # 预计算 Hilbert 滤波器 (避免每轮 forward 重建)
+        # Precompute Hilbert filter (avoid rebuilding on every forward pass)
         h = torch.zeros(signal_length)
         h[0] = 1.0
         if signal_length % 2 == 0:
@@ -154,11 +154,11 @@ class LightweightPhysicsExtractor(nn.Module):
         self.register_buffer('hilbert_filter', h)
 
     def _compute_hilbert_features(self, x):
-        """Hilbert 变换 + 瞬时属性提取 — 一次 FFT 共享"""
+        """Hilbert transform + instantaneous attribute extraction — share a single FFT"""
         N = x.shape[-1]
 
         Xf = torch.fft.fft(x, dim=-1)
-        # 优先使用预计算 buffer，若输入长度变化则动态构建
+        # Prefer the precomputed buffer; build dynamically if the input length changes
         if N == self.signal_length:
             h = self.hilbert_filter
         else:
@@ -188,16 +188,16 @@ class LightweightPhysicsExtractor(nn.Module):
     def forward(self, x):
         """
         Args:
-            x: (B, 8, 400) 原始 8 通道声波测井数据
+            x: (B, 8, 400) raw 8-channel sonic logging data
         Returns:
             phys_features: (B, 56, 400)
         """
         B, C, L = x.shape
 
-        # 1. 原始信号 (8ch)
+        # 1. Raw signal (8ch)
         features = [x]
 
-        # 2. 滑动RMS (8ch)
+        # 2. Sliding RMS (8ch)
         rms = torch.sqrt(F.conv1d(
             x ** 2,
             self.rms_kernel.expand(C, -1, -1),
@@ -205,42 +205,42 @@ class LightweightPhysicsExtractor(nn.Module):
         ) + 1e-8)
         features.append(rms)
 
-        # 3-5. Hilbert 特征 (24ch)
+        # 3-5. Hilbert features (24ch)
         envelope, env_slope, inst_freq, log_env = self._compute_hilbert_features(x)
         features.append(envelope)
         features.append(env_slope)
         features.append(inst_freq)
 
-        # 6-7. 包络非线性变换 (16ch) — 复用 log_env，避免重复 torch.log
+        # 6-7. Envelope nonlinear transforms (16ch) — reuse log_env to avoid repeated torch.log
         features.append(log_env)
         features.append(envelope.square())
 
         return torch.cat(features, dim=1)
 
 class SharedEncoder(nn.Module):
-    """单塔共享编码器: 全局 Stem → N×HybridEncoderBlock → Pool → Gate → ScalarHead。
-    输入 (B,8,400), 输出 (B,1) log_f。"""
+    """Single-tower shared encoder: global Stem → N×HybridEncoderBlock → Pool → Gate → ScalarHead.
+    Input (B,8,400), output (B,1) log_f."""
     def __init__(self, encoder_dim=48, num_heads=4,
                  dropout_rate=0.1, dt=0.000036, channel_reduction=4, scalar_intermediate=32,
                  num_blocks=4, signal_length=400):
         super().__init__()
-        # 物理特征提取
+        # Physical feature extraction
         self.extractor = LightweightPhysicsExtractor(dt=dt)
         in_channels = self.extractor.size
-        # Stem 降维
+        # Stem dimensionality reduction
         self.stem = nn.Sequential(
             nn.Conv1d(in_channels, encoder_dim, kernel_size=1),
             nn.BatchNorm1d(encoder_dim),
             nn.GELU(),
         )
 
-        # 可学习位置编码 — 每个时间步独立的位置向量
+        # Learnable positional encoding — an independent position vector per time step
         self.position_embedding = nn.Parameter(
             torch.randn(1, encoder_dim, signal_length) * 0.02,
         )
 
-        # Hybrid 编码器堆叠 (多层加深，层次化特征学习)
-        # drop_path 按层深递增: 浅层保留更多信息, 深层施加更强随机深度正则
+        # Hybrid encoder stack (deeper layers for hierarchical feature learning)
+        # drop_path increases with depth: shallow layers retain more information, deep layers apply stronger stochastic-depth regularization
         self.encoder_blocks = nn.ModuleList([
             HybridEncoderBlock(
                 encoder_dim, num_heads=num_heads,
@@ -249,14 +249,14 @@ class SharedEncoder(nn.Module):
             for i in range(num_blocks)
         ])
 
-        # 自适应池化
+        # Adaptive pooling
         self.pool = AdaptiveFusionPool(dim=encoder_dim)
 
-        # 通道门控
+        # Channel gating
         self.channel_gate = ChannelGate(encoder_dim, reduction=channel_reduction)
 
-        # 压裂系数预测头 — log-space 输出, 无激活函数
-        #   输出 log_f ∈ (−∞, +∞), 通过 f = exp(log_f) 保证 f > 0
+        # Fracture coefficient prediction head — log-space output, no activation function
+        #   Output log_f ∈ (−∞, +∞); f = exp(log_f) guarantees f > 0
         self.scalar_head = nn.Sequential(
             nn.Linear(encoder_dim, scalar_intermediate),
             nn.BatchNorm1d(scalar_intermediate),
@@ -266,7 +266,7 @@ class SharedEncoder(nn.Module):
         )
 
     def forward(self, x, return_features=False):
-        """x: (B,8,400) → (B,1) log_f。return_features=True 时额外返回 pooled_feat。"""
+        """x: (B,8,400) → (B,1) log_f. When return_features=True, also return pooled_feat."""
         x = self.extractor(x)
         x = self.stem(x)                              # (B, encoder_dim, 400)
         x = x + self.position_embedding               # (B, encoder_dim, 400)
@@ -283,31 +283,31 @@ class SharedEncoder(nn.Module):
 
 class PhysicsGuidedSiameseNet(nn.Module):
     """
-    物理引导单塔孪生网络 — 单井段特征提取 (Log-Space 范式)。
+    Physics-guided single-tower Siamese network — single-well-segment feature extraction (Log-Space paradigm).
 
-    核心设计:
-      - 实时物理特征提取: 从原始 8ch 实时计算 56ch 物理特征
-        → 将压裂引起的衰减/频散/波速变化显式化为特征通道
-      - 单塔共享编码器: 同一 SharedEncoder 分别编码 pre/post
-        → 保证特征空间一致性，直接可比的跨条件表征
-      - Log-Space 输出: log_f ∈ (−∞, +∞), 无激活函数限制
-        → 梯度对称: ∂log_R/∂log_f_post = +1, ∂log_R/∂log_f_pre = −1
-        → f = exp(log_f) 天然保证 f > 0, 无饱和风险
-      - Confidence 映射: g(R-1) = (R-1)/√((R-1)²+b²), R = exp(log_R)
-        → R=1 (无变化) → 0,  R>>1 (显著变化) → +1
-      - 通道门控: 编码器输出后自动学习压裂敏感通道
-      - 域对抗训练 (可选): GRL + 域分类器, 迫使编码器学习域不变特征
+    Core design:
+      - Real-time physical feature extraction: compute 56ch physical features from raw 8ch
+        → makes fracture-induced attenuation/dispersion/wave-speed changes explicit as feature channels
+      - Single-tower shared encoder: the same SharedEncoder encodes pre and post separately
+        → guarantees feature-space consistency and directly comparable cross-condition representations
+      - Log-Space output: log_f ∈ (−∞, +∞), no activation-function restriction
+        → symmetric gradients: ∂log_R/∂log_f_post = +1, ∂log_R/∂log_f_pre = −1
+        → f = exp(log_f) naturally guarantees f > 0, no saturation risk
+      - Confidence mapping: g(R-1) = (R-1)/√((R-1)²+b²), R = exp(log_R)
+        → R=1 (no change) → 0,  R>>1 (significant change) → +1
+      - Channel gating: automatically learns fracture-sensitive channels after the encoder output
+      - Domain-adversarial training (optional): GRL + domain classifier forces the encoder to learn domain-invariant features
 
     Args:
-        dropout_rate:       分类头 Dropout 比率 (默认 0.55)
-        encoder_dim:        编码器输出维度 (默认 48)
-        num_heads:          注意力头数 (默认 4, 必须整除 encoder_dim)
-        channel_reduction:  通道门控降维比 (默认 4)
-        dt:                 采样间隔 (默认 36μs)
-        scalar_intermediate: 标量头中间维度 (默认 32)
-        num_domains:        域数量 (0 或 ≤1 时禁用域对抗训练)
-        domain_classifier_hidden: 域分类器隐藏层维度 (默认 64)
-        use_domain_adversarial:   是否启用域对抗训练
+        dropout_rate:       classification-head Dropout rate (default 0.55)
+        encoder_dim:        encoder output dimension (default 48)
+        num_heads:          number of attention heads (default 4, must divide encoder_dim)
+        channel_reduction:  channel-gating reduction ratio (default 4)
+        dt:                 sampling interval (default 36μs)
+        scalar_intermediate: scalar-head intermediate dimension (default 32)
+        num_domains:        number of domains (domain-adversarial training disabled when 0 or ≤1)
+        domain_classifier_hidden: domain-classifier hidden dimension (default 64)
+        use_domain_adversarial:   whether to enable domain-adversarial training
     """
     def __init__(self, encoder_dim=48, num_heads=4,
                  dropout_rate=0.55, dt=0.000036, channel_reduction=4,
@@ -316,18 +316,18 @@ class PhysicsGuidedSiameseNet(nn.Module):
                  use_domain_adversarial=True, num_encoder_blocks=4):
         super().__init__()
 
-        # ---- 物理特征提取器 (pre/post 共用) ----
+        # ---- Physical feature extractor (shared by pre/post) ----
         self.sharedEncoder = SharedEncoder(encoder_dim=encoder_dim, num_heads=num_heads,
                                           dropout_rate=dropout_rate, dt=dt,
                                           channel_reduction=channel_reduction,
                                           scalar_intermediate=scalar_intermediate,
                                           num_blocks=num_encoder_blocks)
 
-        # ---- 域对抗训练模块 ----
-        # 共享单一域分类器：pre/post 特征通过同一分类器实例。
-        # 语义：给定一个特征向量，判断其来自哪个数据域（不区分 pre/post）。
-        # pre 和 post 的域标签相同（同一口井），优化自然会抑制分类器
-        # 对 pre↔post 差异的依赖，避免 GRL 污染主任务的压裂信号。
+        # ---- Domain-adversarial training modules ----
+        # Share a single domain classifier: pre/post features pass through the same classifier instance.
+        # Semantics: given a feature vector, determine which data domain it comes from (pre/post not distinguished).
+        # pre and post share the same domain label (same well), so optimization naturally suppresses the classifier's
+        # reliance on pre↔post differences, preventing GRL from polluting the main task's fracture signal.
         self.use_domain_adversarial = use_domain_adversarial and num_domains > 1
         if self.use_domain_adversarial:
             self.domain_classifier = DomainClassifier(
@@ -340,26 +340,26 @@ class PhysicsGuidedSiameseNet(nn.Module):
 
     def forward(self, x, grl_lambda=1.0):
         """
-        Log-space 建模范式 — 梯度对称, 无饱和风险。
+        Log-space modeling paradigm — symmetric gradients, no saturation risk.
 
         Args:
             x: (B, 16, 400) — concat[pre(8ch raw), post(8ch raw)]
-            grl_lambda: GRL 梯度反转强度 (仅域对抗训练时使用)
+            grl_lambda: GRL gradient-reversal strength (used only with domain-adversarial training)
 
         Returns:
-            log_f_post:  (B, 1) 压后对数非均匀性系数, log_f ∈ (−∞, +∞)
-            log_f_pre:   (B, 1) 压前对数非均匀性系数, log_f ∈ (−∞, +∞)
+            log_f_post:  (B, 1) post-fracture log heterogeneity coefficient, log_f ∈ (−∞, +∞)
+            log_f_pre:   (B, 1) pre-fracture log heterogeneity coefficient, log_f ∈ (−∞, +∞)
             log_R:       (B, 1) log_R = log_f_post − log_f_pre
-                                物理量纲: 压裂引入的额外散射体密度差
-                                ∂log_R/∂log_f_post = +1, ∂log_R/∂log_f_pre = −1 (梯度对称)
+                                Physical meaning: difference in extra scatterer density introduced by fracturing
+                                ∂log_R/∂log_f_post = +1, ∂log_R/∂log_f_pre = −1 (symmetric gradients)
             R_value:     (B, 1) R = exp(log_R), f_post/f_pre ∈ (0, +∞)
             confidence:  (B, 1) g(R-1) ∈ (−1,1), g(t)=t/√(t²+b²)
-                        R=1 → 0 (无变化基线)
-                        R>>1 → +1 (显著压裂信号)
-                        R<1 → −1 (噪声误判为反向特征, 需损失函数约束)
-            domain_logits: (B, num_domains) 或 None (域分类 logits, 未启用时为 None)
+                        R=1 → 0 (no-change baseline)
+                        R>>1 → +1 (significant fracture signal)
+                        R<1 → −1 (noise misidentified as reverse feature; needs a loss constraint)
+            domain_logits: (B, num_domains) or None (domain classification logits; None when disabled)
         """
-        # 拆分 pre/post 原始数据
+        # Split pre/post raw data
         pre_raw = x[:, :8, :]                            # (B, 8, 400)
         post_raw = x[:, 8:, :]                           # (B, 8, 400)
 
@@ -369,12 +369,12 @@ class PhysicsGuidedSiameseNet(nn.Module):
         pre_raw = pre_raw / (pre_raw_abs_max + 1e-8)
         post_raw = post_raw / (post_raw_abs_max + 1e-8)
 
-        # ---- 编码器前向 (提取池化特征供域分类器使用) ----
+        # ---- Encoder forward pass (extract pooled features for the domain classifier) ----
         if self.use_domain_adversarial:
             log_f_post, feat_post = self.sharedEncoder(post_raw, return_features=True)
             log_f_pre, feat_pre = self.sharedEncoder(pre_raw, return_features=True)
-            # 共享域分类器：pre 和 post 通过同一实例，各自独立前向
-            # 域标签相同 → 分类器学会忽略 pre↔post 差异，只关注域特征
+            # Shared domain classifier: pre and post use the same instance, each with an independent forward pass
+            # Same domain label → the classifier learns to ignore pre↔post differences and focus only on domain features
             domain_logits_pre = self.domain_classifier(feat_pre, grl_lambda=grl_lambda)
             domain_logits_post = self.domain_classifier(feat_post, grl_lambda=grl_lambda)
             domain_logits = (domain_logits_pre + domain_logits_post) / 2.0
@@ -383,15 +383,15 @@ class PhysicsGuidedSiameseNet(nn.Module):
             log_f_pre  = self.sharedEncoder(pre_raw)                # (B, 1) ∈ (−∞, +∞)
             domain_logits = None
 
-        log_R = log_f_post - log_f_pre                    # (B, 1) 梯度对称: ±1
+        log_R = log_f_post - log_f_pre                    # (B, 1) symmetric gradients: ±1
         R_value = torch.exp(log_R)                        # (B, 1) R = f_post / f_pre
         confidence = self._calculate_confidence(R_value)
 
         return log_f_post, log_f_pre, log_R, R_value, confidence, domain_logits
 
     def _calculate_confidence(self, R_value):
-        """g(t) = t / √(t² + b²), t = R-1, 值域(-1,1)。
-        R=1→0 (无变化基线), R>>1→+1 (显著压裂), R<1→−1 (噪声)。"""
+        """g(t) = t / √(t² + b²), t = R-1, range (-1,1).
+        R=1→0 (no-change baseline), R>>1→+1 (significant fracturing), R<1→−1 (noise)."""
         eps = 1e-8
         b = 1.0
         t = R_value - 1.0

@@ -2,14 +2,14 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import matplotlib
-matplotlib.rcParams['font.sans-serif'] = ['SimHei'] # 显示中文
-matplotlib.rcParams['axes.unicode_minus'] = False # 显示负号
+matplotlib.rcParams['font.sans-serif'] = ['SimHei'] # display Chinese
+matplotlib.rcParams['axes.unicode_minus'] = False # display minus sign
 from scipy.signal import find_peaks, savgol_filter, hilbert
 from scipy.signal import butter, lfilter
 from tqdm import tqdm
 from numba import jit
 
-# 尝试导入C加速模块（需提前编译）
+# Try importing the C acceleration module (requires precompilation)
 try:
     from stc_wrapper import calculate_stc, STCWrapper
     _HAS_C_ACCELERATION = True
@@ -74,9 +74,9 @@ class seismicData():
         
     def getDataForTime(self,target_time,num):
         """
-        返回指定时间对应的数据
-        num:传感器编号
-        target_time:指定时间
+        Return the data at the specified time
+        num: sensor index
+        target_time: specified time
         """
         index = self.getTimeIndex(target_time)
         return self._Data['data'][num][index]
@@ -91,8 +91,8 @@ class seismicData():
     
     def get_envelope(self,num):
         """
-        返回指定传感器的包络
-        num:传感器编号
+        Return the envelope of the specified sensor
+        num: sensor index
         """
         data=self._Data['data'][num]
         analytic_signal = hilbert(data)
@@ -101,7 +101,7 @@ class seismicData():
     
     def getMaxHz(self,num):
         '''
-        返回特定传感器的频率峰值对应频率
+        Return the frequency corresponding to the spectral peak of the specified sensor
         '''
         fft_Hz=np.fft.fftfreq(len(self._Data['data'][0]), self._Data['time'][1]-self._Data['time'][0])
         fft_data=np.abs(np.fft.fft(self._Data['data'][num])[np.where(fft_Hz>0)])
@@ -109,14 +109,14 @@ class seismicData():
     
     def getCenterFrequency(self, num):
         '''
-        返回特定传感器的中心频率（频谱质心）
-        num: 传感器编号
+        Return the center frequency (spectral centroid) of the specified sensor
+        num: sensor index
         '''
         dt = self._Data['time'][1] - self._Data['time'][0]
         fft_freq = np.fft.fftfreq(len(self._Data['data'][num]), dt)
         fft_data = np.abs(np.fft.fft(self._Data['data'][num]))
         
-        # 只取正频率部分
+        # Keep only the positive-frequency part
         positive_freq_idx = np.where(fft_freq > 0)[0]
         if len(positive_freq_idx) == 0:
             return 0.0
@@ -124,10 +124,10 @@ class seismicData():
         fft_freq = fft_freq[positive_freq_idx]
         fft_data = fft_data[positive_freq_idx]
         
-        # 计算功率谱
+        # Compute the power spectrum
         power_spectrum = fft_data ** 2
         
-        # 计算中心频率（频谱质心）
+        # Compute the center frequency (spectral centroid)
         if np.sum(power_spectrum) != 0:
             center_frequency = np.sum(fft_freq * power_spectrum) / np.sum(power_spectrum)
         else:
@@ -137,13 +137,13 @@ class seismicData():
 
     def BandPass(self,min_Hz,max_Hz):
         """
-        带通滤波
-        min_Hz:最低频率
-        max_Hz:最高频率
-        返回
-        一个新的seismicData对象
+        Band-pass filter
+        min_Hz: lowest frequency
+        max_Hz: highest frequency
+        Returns
+        a new seismicData object
         """
-        # 定义带通滤波器函数
+        # Define the band-pass filter function
         def butter_bandpass(lowcut, highcut, fs, order=5):
             nyq = 0.5 * fs
             low = lowcut / nyq
@@ -152,7 +152,7 @@ class seismicData():
             return b, a
 
         def butter_bandpass_filter(data, lowcut, highcut, fs, order=5):
-            #lowcut 低截止频率 highcut 高截止频率
+            # lowcut: low cutoff frequency; highcut: high cutoff frequency
             b, a = butter_bandpass(lowcut, highcut, fs, order=order)
             y = lfilter(b, a, data)
             return y
@@ -162,12 +162,12 @@ class seismicData():
         fs=1/(seismic_Times[1]-seismic_Times[0])
         for num in range(len(self._Data['data'])):
             data=self._Data['data'][num]
-            data=butter_bandpass_filter(data,min_Hz,max_Hz,fs)#频域滤波
+            data=butter_bandpass_filter(data,min_Hz,max_Hz,fs)#frequency-domain filtering
             outData.setData(data,num)
         return outData
 
     def show(self,haveamp=True,isStacking=False):
-        #以时间为横轴，竖向排列，画出波形图
+        # Plot waveforms with time on the horizontal axis, stacked vertically
         max_len=max([max(i) for i in self._Data['data']])*2.5
         if isStacking:
             for i in range(len(self._Data['data'])):
@@ -219,18 +219,18 @@ class seismicData():
 
     def calculate_STC(self, UpVelocity=8000, LowVelocity=1000, Timewindow=200, SensorSpacing=0.1524, sResolution=600):
         """
-        计算STC
-        UpVelocity: 高速阈值（m/s）
-        LowVelocity: 低速阈值（m/s）
-        Timewindow: 时间窗长度（采样点数）
-        SensorSpacing: 传感器间距（m）
-        sResolution: 慢度分辨率
+        Compute STC
+        UpVelocity: upper velocity bound (m/s)
+        LowVelocity: lower velocity bound (m/s)
+        Timewindow: time window length (samples)
+        SensorSpacing: sensor spacing (m)
+        sResolution: slowness resolution
         """
         if _HAS_C_ACCELERATION:
             try:
                 dt = self._Data['time'][1] - self._Data['time'][0]
                 data_array = np.array(self._Data['data'], dtype=np.float64)
-                # 使用全局函数接口，避免重复创建对象和加载库
+                # Use the global function interface to avoid recreating objects and reloading the library
                 stc_matrix, s_axis, t_axis = calculate_stc(
                     data_array,
                     UpVelocity=UpVelocity,
@@ -240,37 +240,37 @@ class seismicData():
                     sResolution=sResolution,
                     time_step=dt
                 )
-                # 翻转STC矩阵以匹配速度轴方向
+                # Flip the STC matrix to match the velocity-axis direction
                 stc_matrix_flipped = np.flipud(stc_matrix)
                 return stc_matrix_flipped, s_axis, t_axis
             except Exception as e:
                 print(f"调用C加速库失败: {e}，回退到Python实现")
         
-        # --- 原始Python实现 ---
+        # --- Original Python implementation ---
         S_scale = 10000
-        # 慢度范围（s/m）
+        # Slowness range (s/m)
         sList = np.linspace(S_scale/UpVelocity, S_scale/LowVelocity, sResolution, dtype=np.float64)
         print(f"慢度范围：{sList[0]/S_scale:.2f} - {sList[-1]/S_scale:.2f} s/m")
-        # 时间范围（采样点索引）
+        # Time range (sample indices)
         tList = np.arange(0, len(self._Data['time']) - Timewindow, 1).astype(int)
         stc_matrix = np.zeros((sResolution, len(tList)), dtype=np.float64)
         
-        dt = self._Data['time'][1] - self._Data['time'][0]  # 时间步长
-        N = len(self._Data['data'])  # 接收器数量
-        SenDt = SensorSpacing / dt  # 传感器间距/时间步长（用于慢度转换）
-        DataArray = np.array(self._Data['data'], dtype=np.float64)  # 形状应为 (N, T)
+        dt = self._Data['time'][1] - self._Data['time'][0]  # time step
+        N = len(self._Data['data'])  # number of receivers
+        SenDt = SensorSpacing / dt  # sensor spacing / time step (used for slowness conversion)
+        DataArray = np.array(self._Data['data'], dtype=np.float64)  # shape should be (N, T)
         print(f"输入数据形状为 {DataArray.shape}")
 
         
 
         def STC_Count(s, T_start):
             """
-            计算特定慢度s和时间起点T_start下的相干值
+            Compute coherence for a given slowness s and time start T_start
             """
             try:
-                # 计算每个接收器的起始时间索引
+                # Compute the start-time index for each receiver
                 delays = (np.arange(N) * SenDt * s / S_scale + T_start).astype(int)
-                # 边界检查
+                # Boundary check
                 if delays[-1] + Timewindow >= DataArray.shape[1]:
                     return 0.0
                 upNum = 0
@@ -289,51 +289,51 @@ class seismicData():
             except Exception as e:
                 return 0.0
 
-        # 循环遍历所有慢度和时间点
+        # Loop over all slownesses and time points
         for i in tqdm(range(len(sList)), desc="计算STC"):
             for t in tList:
                 stc_matrix[i, t] = STC_Count(sList[i], t)
         
-        # 返回STC矩阵和坐标轴信息
-        sList_axis = sList / S_scale  # 慢度轴
-        time_axis = tList * dt       # 时间轴
-        stc_matrix_flipped = np.flipud(stc_matrix)  # 翻转矩阵以匹配速度轴方向
+        # Return the STC matrix and axis information
+        sList_axis = sList / S_scale  # slowness axis
+        time_axis = tList * dt       # time axis
+        stc_matrix_flipped = np.flipud(stc_matrix)  # flip the matrix to match the velocity-axis direction
         return stc_matrix_flipped, sList_axis, time_axis
     def get_dominant_velocity(self, UpVelocity=8000, LowVelocity=1000, Timewindow=200, SensorSpacing=0.1524, sResolution=600, min_time=0.0, max_time=0.006):
         """
-        从 STC 结果中提取最可能的波速度。
+        Extract the most likely wave velocity from the STC result.
 
-        参数:
-            UpVelocity: 高速阈值（m/s）
-            LowVelocity: 低速阈值（m/s）
-            Timewindow: 时间窗长度（采样点数）
-            SensorSpacing: 传感器间距（m）
-            sResolution: 慢度分辨率
-            min_time: 最小时间（秒），默认 0.0
-            max_time: 最大时间（秒），默认 0.006
+        Parameters:
+            UpVelocity: upper velocity bound (m/s)
+            LowVelocity: lower velocity bound (m/s)
+            Timewindow: time window length (samples)
+            SensorSpacing: sensor spacing (m)
+            sResolution: slowness resolution
+            min_time: minimum time (s), default 0.0
+            max_time: maximum time (s), default 0.006
 
-        返回:
-            float: 最可能的波速度（m/s）
+        Returns:
+            float: most likely wave velocity (m/s)
         """
         stc_matrix, s_axis, t_axis = self.calculate_STC(UpVelocity, LowVelocity, Timewindow, SensorSpacing, sResolution)
         if np.any(s_axis <= 0):
             raise ValueError("慢度轴 s_axis 必须全为正数（单位：s/m）")
         
-        # 根据时间范围筛选时间索引
+        # Filter time indices by the time range
         time_mask = (t_axis >= min_time) & (t_axis <= max_time)
         if not np.any(time_mask):
             raise ValueError(f"在时间范围 [{min_time}, {max_time}] 内没有有效数据点")
         
-        # 提取时间范围内的 STC 矩阵部分
+        # Extract the STC matrix portion within the time range
         stc_filtered = stc_matrix[:, time_mask]
         lim = np.max(stc_filtered)*0.6
-        # 将相干性低于 0.5 的值置为 0，不参与求和
+        # Set values below the coherence threshold to 0 so they do not contribute to the sum
         stc_filtered = np.where(stc_filtered >= lim, stc_filtered, 0)
         
-        # 沿时间轴（axis=1）求和，得到每个慢度下的总相干性
+        # Sum along the time axis (axis=1) to get the total coherence for each slowness
         coherence_sum = np.sum(stc_filtered, axis=1)  # shape: (len(s_axis),)
         
-        # 找到最大累积相干性对应的慢度索引
+        # Find the slowness index with the maximum cumulative coherence
         max_slowness_index = np.argmax(coherence_sum)
         best_slowness = s_axis[max_slowness_index]
         
@@ -341,12 +341,12 @@ class seismicData():
 
     def show_STC(self, UpVelocity=8000, LowVelocity=1000, Timewindow=200, SensorSpacing=0.1524, sResolution=600,is_speed=False,have_max_value=False,cmap='viridis'):
         """
-        输出STC图
-        UpVelocity: 高速阈值（m/s）
-        LowVelocity: 低速阈值（m/s）
-        Timewindow: 时间窗长度（采样点数）
-        SensorSpacing: 传感器间距（m）
-        sResolution: 慢度分辨率
+        Plot the STC map
+        UpVelocity: upper velocity bound (m/s)
+        LowVelocity: lower velocity bound (m/s)
+        Timewindow: time window length (samples)
+        SensorSpacing: sensor spacing (m)
+        sResolution: slowness resolution
         """
         
         stc_matrix_flipped,sList_axis, time_axis = self.calculate_STC(UpVelocity, LowVelocity, Timewindow, SensorSpacing, sResolution)
@@ -359,7 +359,7 @@ class seismicData():
             ylabel = '慢度 (s/m)'
         mesh = plt.pcolormesh(time_axis, yList, stc_matrix_flipped, shading='auto', cmap=cmap)
         if have_max_value:
-            # 获取纵轴data最大值对应坐标
+            # Get the y-axis coordinate corresponding to the data maximum
             max_index = np.argmax(stc_matrix_flipped, axis=0)
             plt.plot(time_axis, yList[max_index], markersize=10,color='b')
         plt.colorbar(mesh, label='STC')
@@ -371,46 +371,46 @@ class seismicData():
 
     def get_Dispersion(self, d:float, V_max:float, V_min:float, W_max:float, W_min:float, S_resolution:int=600,W_resolution:int=512):
         """
-        计算频散
-        d: 接收器间距（m）
-        V_max: 高速阈值（m/s）
-        V_min: 低速阈值（m/s）
-        W_max: 高频阈值（Hz）
-        W_min: 低频阈值（Hz）
-        S_resolution: 慢度分辨率
-        W_resolution: 频率分辨率
-        returns: 频散矩阵
-            out:频散矩阵
-            wList:频率轴
-            sList:慢度轴
+        Compute dispersion
+        d: receiver spacing (m)
+        V_max: upper velocity bound (m/s)
+        V_min: lower velocity bound (m/s)
+        W_max: upper frequency bound (Hz)
+        W_min: lower frequency bound (Hz)
+        S_resolution: slowness resolution
+        W_resolution: frequency resolution
+        returns: dispersion matrix
+            out: dispersion matrix
+            wList: frequency axis
+            sList: slowness axis
         """
         def P_for_w_s(f_value, f_index, s_value, d, X):
             """
-            根据图片公式 (3-5) 计算频谱相干函数 P
-            公式: P(ω, s) = |Σ X_n*(ω) z^(n-1)| / sqrt(N * Σ |X_n(ω)|^2)
-            其中 z = exp(-jωsd), X* 表示复共轭
+            Compute the spectral coherence function P from equation (3-5) in the figure
+            Formula: P(ω, s) = |Σ X_n*(ω) z^(n-1)| / sqrt(N * Σ |X_n(ω)|^2)
+            where z = exp(-jωsd) and X* denotes the complex conjugate
             """
             N_receivers = X.shape[0]
-            numerator_sum_real = 0.0 # 用于存储分子累加值 (复数)
-            numerator_sum_imag = 0.0 # 用于存储分子累加值 (复数)
-            denominator_power_sum = 0.0 # 用于存储分母累加值
-            omega = 2.0 * np.pi * f_value # 角频率 ω = 2πf
+            numerator_sum_real = 0.0 # used to store the numerator accumulation (complex)
+            numerator_sum_imag = 0.0 # used to store the numerator accumulation (complex)
+            denominator_power_sum = 0.0 # used to store the denominator accumulation
+            omega = 2.0 * np.pi * f_value # angular frequency ω = 2πf
             for n in range(N_receivers):
                 X_real = np.real(X[n][f_index])
                 X_imag = np.imag(X[n][f_index])
-                X_conj_real = X_real # 1. 处理复共轭 X_n*(ω)
-                X_conj_imag = -X_imag # 实部不变，虚部取反
-                phase_angle = -omega * s_value * d * n # 2. 计算相位旋转因子 exp(-jωsd)^(n-1)
-                rot_real = np.cos(phase_angle)# 计算 exp(j * phase_angle) = cos(φ) + j*sin(φ)
+                X_conj_real = X_real # 1. Handle the complex conjugate X_n*(ω)
+                X_conj_imag = -X_imag # real part unchanged, imaginary part negated
+                phase_angle = -omega * s_value * d * n # 2. Compute the phase rotation factor exp(-jωsd)^(n-1)
+                rot_real = np.cos(phase_angle)# compute exp(j * phase_angle) = cos(φ) + j*sin(φ)
                 rot_imag = np.sin(phase_angle)
-                term_real = X_conj_real * rot_real - X_conj_imag * rot_imag# 3. 分子累加: X_conj * rotation
+                term_real = X_conj_real * rot_real - X_conj_imag * rot_imag# 3. Accumulate the numerator: X_conj * rotation
                 term_imag = X_conj_real * rot_imag + X_conj_imag * rot_real# (a + jb) * (c + jd) = (ac - bd) + j(ad + bc)
-                numerator_sum_real += term_real # 分子公式: Σ X_n*(ω) * z^(n-1)
+                numerator_sum_real += term_real # numerator formula: Σ X_n*(ω) * z^(n-1)
                 numerator_sum_imag += term_imag 
-                denominator_power_sum += (X_real**2 + X_imag**2) # 分母公式: Σ |X_n(ω)|^2
+                denominator_power_sum += (X_real**2 + X_imag**2) # denominator formula: Σ |X_n(ω)|^2
             numerator_mag = np.sqrt(numerator_sum_real**2 + numerator_sum_imag**2)
             denominator_val = np.sqrt(N_receivers * denominator_power_sum)
-            if denominator_val == 0:# 处理数值误差导致的越界 (理论上 0 <= P <= 1)
+            if denominator_val == 0:# handle out-of-range values caused by numerical error (theoretically 0 <= P <= 1)
                 return 0.0  
             P = numerator_mag / denominator_val
             if np.isnan(P) or P > 1.0:
@@ -419,18 +419,18 @@ class seismicData():
 
         def t2w(data, dt: float,goal_df:float):
             """
-            将时间序列数据转换为频谱数据
-            :param data: 时间数据矩阵 [n*m] [接收器，采样长度]
-            :param dt: 时间间隔 (秒)
-            :param N_fft: FFT 点数，默认使用 2 的整数次幂
+            Convert time-series data to spectral data
+            :param data: time-domain data matrix [n*m] [receivers, sample length]
+            :param dt: time interval (s)
+            :param N_fft: number of FFT points; uses a power of two by default
             :return: 
-                Xn: 频谱矩阵 [n*L] [接收器，频率长度]
-                fList: 频率列表 (Hz) [L]
+                Xn: spectral matrix [n*L] [receivers, frequency length]
+                fList: frequency list (Hz) [L]
             """
             data = np.array(data)
             n_receivers, m_samples = data.shape
             fs = 1.0 / dt
-            N_fft = int(2**np.ceil(np.log2(fs/goal_df)))# 确保 FFT 输入是 2 的整数次幂 同时满足 分辨率 要求
+            N_fft = int(2**np.ceil(np.log2(fs/goal_df)))# ensure the FFT input is a power of two while meeting the resolution requirement
             X_full = np.fft.fft(data, n=N_fft, axis=1)
             L_half = N_fft // 2 + 1
             Xn = X_full[:, :L_half]
@@ -443,7 +443,7 @@ class seismicData():
         goal_df = (W_max-W_min)/W_resolution
         Xn, wList_full = t2w(self._Data["data"], dt,goal_df)
         fs = 1.0 / dt
-        Nf = wList_full[1] - wList_full[0]  # 频率分辨率
+        Nf = wList_full[1] - wList_full[0]  # frequency resolution
         w_start_index = int(W_min/Nf)  
         w_end_index = int(W_max/Nf)    
         wList = wList_full[w_start_index:w_end_index+1]
@@ -459,14 +459,14 @@ class seismicData():
     
     def show_Dispersion(self, d:float, V_max:float, V_min:float, W_max:float, W_min:float, S_resolution=600,W_resolution=600,is_speed=False,have_max_value=False,cmap='viridis'):
         """
-        计算频散
-        d: 接收器间距（m）
-        V_max: 高速阈值（m/s）
-        V_min: 低速阈值（m/s）
-        W_max: 高频阈值（Hz）
-        W_min: 低频阈值（Hz）
-        S_resolution: 慢度分辨率
-        W_resolution: 频率分辨率
+        Compute dispersion
+        d: receiver spacing (m)
+        V_max: upper velocity bound (m/s)
+        V_min: lower velocity bound (m/s)
+        W_max: upper frequency bound (Hz)
+        W_min: lower frequency bound (Hz)
+        S_resolution: slowness resolution
+        W_resolution: frequency resolution
         """
         out, wList, sList = self.get_Dispersion(d, V_max, V_min, W_max, W_min, S_resolution,W_resolution)
         if is_speed:
@@ -481,7 +481,7 @@ class seismicData():
         plt.ylabel(ylabel)
         plt.title('频散图')
         if have_max_value:
-            # 获取纵轴data最大值对应坐标
+            # Get the y-axis coordinate corresponding to the data maximum
             max_index = np.argmax(out, axis=0)
             plt.plot(wList, yList[max_index], markersize=10,color='b')
         plt.tight_layout()
@@ -490,12 +490,12 @@ class seismicData():
 
 def read_csvForXtf(fileName,DataCutNum,timeInterval) ->list[(float,seismicData)]:
     """
-    read_csvForXtf 的 Docstring
+    Docstring for read_csvForXtf
     
-    :param fileName: 文件路径
-    :param DataCutNum: 数据块间隔
-    :param timeInterval: 时间间隔
-    :return: [(深度,seismicData)]
+    :param fileName: file path
+    :param DataCutNum: data block interval
+    :param timeInterval: time interval
+    :return: [(depth, seismicData)]
     :rtype: list[float]
     """
     datas=pd.read_csv(fileName,header=None)
@@ -504,7 +504,7 @@ def read_csvForXtf(fileName,DataCutNum,timeInterval) ->list[(float,seismicData)]
     for i in range(len(datas)):
         depth = datas.iloc[i][0]
         AllData = datas.iloc[i][1:]
-        #结构重组
+        # Restructure the data
         data = np.array(AllData).reshape(-1,DataCutNum)
         newSeismic = seismicData()
         newSeismic.setAllData(data,timeList.copy())
@@ -513,7 +513,7 @@ def read_csvForXtf(fileName,DataCutNum,timeInterval) ->list[(float,seismicData)]
 
 
 if __name__ == '__main__':
-    # 创建一个Seismic对象
+    # Create a seismicData object
     sd = seismicData(r"data\simulation\砂岩_水_0.0.csv")
     # sd.show_Dispersion(d=0.15, V_max=4000, V_min=1000, W_max=6000, W_min=0, S_resolution=300,W_resolution=300,is_speed=False,have_max_value=True)
     sd.show_STC()

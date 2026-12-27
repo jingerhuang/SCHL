@@ -1,9 +1,9 @@
 """
-Pearson 相关热力图 — 读取 k_f_correlation.py 生成的 correlation_report.csv,
-以期刊投稿风格 (Times New Roman / 刻度朝内 / 600 dpi TIF + 300 dpi PNG)
-绘制 k vs. f 的 Pearson r 热力图。
+Pearson correlation heatmap — reads correlation_report.csv produced by
+k_f_correlation.py and draws the Pearson r heatmap of k vs. f in the journal
+submission style (Times New Roman / inward ticks / 600 dpi TIF + 300 dpi PNG).
 
-输出:
+Output:
     k_f_heatmap_pearson.tif / k_f_heatmap_pearson.png
 """
 
@@ -16,8 +16,8 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-# 期刊风格全局配置 (Times New Roman / 字号统一 / 刻度朝内)
-# 字号方案与 plot_shale_oil_waveform_kf.py 一致: 基准 9 / 标签 11 / 刻度 9.5
+# Global journal-style configuration (Times New Roman / unified font sizes / inward ticks)
+# Font-size scheme matches plot_shale_oil_waveform_kf.py: base 9 / labels 11 / ticks 9.5
 plt.rcParams.update({
     'font.family': 'serif',
     'font.serif': ['Times New Roman'],
@@ -39,29 +39,29 @@ plt.rcParams.update({
     'axes.unicode_minus': False,
 })
 
-# 确保项目根目录在 path 中
+# Ensure the project root is on sys.path
 _PROJ_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_PROJ_ROOT))
 
-# 输入/输出
+# Input/output
 OUTPUT_DIR = Path(__file__).resolve().parent
 CSV_PATH = OUTPUT_DIR / 'correlation_report.csv'
 
-# 热力图: 0~1 蓝色系 (Pearson r 均为正相关)
+# Heatmap: 0–1 blue scale (all Pearson r values are positive)
 HEATMAP_CMAP = 'Blues'
 
-# 组名解析 (格式: {rock}_{fluid})
+# Group name parsing (format: {rock}_{fluid})
 rock_types = ['泥岩', '煤岩', '玄武岩', '花岗岩', '石灰岩', '砂岩', '白云岩', '页岩']
 fluid_types = ['水', '石油', '天然气', '地层水']
 
-# 英文显示标签 (与 Spearman 热力图一致)
+# English display labels (same as the Spearman heatmap)
 rock_labels_en = ['Mudstone', 'Coal', 'Basalt', 'Granite',
                   'Limestone', 'Sandstone', 'Dolomite', 'Shale']
 fluid_labels_en = ['Water', 'Oil', 'Natural Gas', 'Brine']
 
 
 def load_report(csv_path: Path) -> dict:
-    """读取 CSV → {group: {'pearson_r': float}}。"""
+    """Read the CSV → {group: {'pearson_r': float}}."""
     data = {}
     with open(csv_path, encoding='utf-8-sig') as f:
         for row in csv.DictReader(f):
@@ -75,7 +75,7 @@ def main():
     report = load_report(CSV_PATH)
     print(f'读取 {len(report)} 组记录: {CSV_PATH.name}')
 
-    # 构建热力图矩阵
+    # Build the heatmap matrix
     heatmap = np.full((len(rock_types), len(fluid_types)), np.nan)
     annot = [['' for _ in fluid_types] for _ in rock_types]
 
@@ -93,7 +93,7 @@ def main():
     fig, ax = plt.subplots(figsize=(4.6, 4.4))
     im = ax.imshow(heatmap, cmap=HEATMAP_CMAP, vmin=0, vmax=1, aspect='auto')
 
-    # 标注 (字号与单元格局匹配)
+    # Annotations (font size matches the panel size)
     for i in range(len(rock_types)):
         for j in range(len(fluid_types)):
             if not np.isnan(heatmap[i, j]):
@@ -113,7 +113,7 @@ def main():
     cbar.ax.tick_params(labelsize=8.5)
 
 
-    # 期刊级 TIF (600 dpi, LZW) 与预览 PNG (300 dpi)
+    # Journal-grade TIF (600 dpi, LZW) and preview PNG (300 dpi)
     out_base = OUTPUT_DIR / 'k_f_heatmap_pearson'
     fig.savefig(str(out_base) + '.tif', dpi=600,
                 pil_kwargs={'compression': 'tiff_lzw'})
@@ -122,7 +122,7 @@ def main():
     print(f'[Saved] {out_base}.tif')
     print(f'[Saved] {out_base}.png')
 
-    # 汇总统计
+    # Summary statistics
     vals = heatmap[~np.isnan(heatmap)]
     print(f'Pearson r 均值: {vals.mean():.4f} ± {vals.std():.4f}')
     print(f'Pearson r 范围: [{vals.min():.4f}, {vals.max():.4f}]')

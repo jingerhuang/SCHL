@@ -1,12 +1,12 @@
 """
-边界检测与搜索范围自适应扩展模块。
+Boundary detection and adaptive search-range expansion module.
 
-用于 Optuna 超参数优化过程中:
-1. 检测最优超参数是否落在搜索范围边界附近
-2. 若落在边界附近，自动向外扩展搜索范围
-3. 支持多次迭代直到最优值稳定在区间内部
+Used during Optuna hyperparameter optimization:
+1. Check whether the best hyperparameters lie near the search-range boundary
+2. If they lie near the boundary, automatically expand the search range outward
+3. Support multiple iterations until the optima stabilize inside the intervals
 
-使用方式:
+Usage:
     from hpo.boundary import BoundaryChecker
 
     checker = BoundaryChecker(threshold_ratio=0.10, expand_factor=2.0)
@@ -21,22 +21,22 @@ from typing import Dict, List, Optional, Tuple, Any
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  搜索空间定义
+#  Search-space definition
 # ═══════════════════════════════════════════════════════════════════
 
 class SearchDimension:
-    """单个搜索维度的配置，包含值域、建议类型和范围扩展逻辑。"""
+    """Configuration for a single search dimension, including its value range, suggestion type, and range-expansion logic."""
 
     def __init__(self, name: str, low: float, high: float,
                  log_scale: bool = False,
                  description: str = ''):
         """
         Args:
-            name: 参数名 (对应 TrainConfig 属性名)
-            low: 下界
-            high: 上界
-            log_scale: 是否使用对数尺度建议
-            description: 参数说明
+            name: parameter name (matches a TrainConfig attribute name)
+            low: lower bound
+            high: upper bound
+            log_scale: whether to suggest on a log scale
+            description: parameter description
         """
         self.name = name
         self.low = low
@@ -46,7 +46,7 @@ class SearchDimension:
         self._original_low = low
         self._original_high = high
         self._expansion_count = 0
-        self._max_expansions = 3  # 最多扩展 3 次
+        self._max_expansions = 3  # at most 3 expansions
 
     @property
     def range_len(self) -> float:
@@ -58,11 +58,11 @@ class SearchDimension:
 
     def expand(self, direction: str, expand_factor: float = 2.0):
         """
-        沿指定方向扩展搜索范围。
+        Expand the search range in the specified direction.
 
         Args:
-            direction: 'low', 'high', 或 'both'
-            expand_factor: 扩展因子 (新范围长度 = 原长度 × expand_factor)
+            direction: 'low', 'high', or 'both'
+            expand_factor: expansion factor (new range length = old length × expand_factor)
         """
         if not self.can_expand:
             return
@@ -73,15 +73,15 @@ class SearchDimension:
 
         if direction == 'low':
             self.low = self.low - expansion * 2
-            # 对 log_scale 的下界做安全裁剪
+            # Safe clipping for the lower bound when log_scale is used
             if self.log_scale and self.low <= 0:
                 self.low = max(self._original_low * 0.01, 1e-12)
-            # 对非负参数 (如概率) 保护下界 >= 0
+            # Protect the lower bound >= 0 for non-negative parameters (e.g. probabilities)
             if not self.log_scale and self._original_low >= 0 and self.low < 0:
                 self.low = 0.0
         elif direction == 'high':
             self.high = self.high + expansion * 2
-            # 对概率类参数保护上界 <= 1.0 (若原上界为 1.0)
+            # Protect the upper bound <= 1.0 for probability-type parameters (if the original upper bound was 1.0)
             if self._original_high <= 1.0 and self.high > 1.0:
                 self.high = 1.0
         elif direction == 'both':
@@ -97,7 +97,7 @@ class SearchDimension:
         self._expansion_count += 1
 
     def reset(self):
-        """重置到原始范围。"""
+        """Reset to the original range."""
         self.low = self._original_low
         self.high = self._original_high
         self._expansion_count = 0
@@ -109,17 +109,17 @@ class SearchDimension:
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  边界检测器
+#  Boundary checker
 # ═══════════════════════════════════════════════════════════════════
 
 class BoundaryChecker:
     """
-    边界检测与范围扩展控制器。
+    Controller for boundary detection and range expansion.
 
-    每次 Optuna study 完成后:
-      1. 对每个搜索维度检查最优值是否距边界 ≤ threshold_ratio × 区间长度
-      2. 若有边界问题，自动扩展对应维度的搜索范围
-      3. 扩展后重置 study，继续搜索，直到所有参数稳定在区间内部
+    After each Optuna study completes:
+      1. For each search dimension, check whether the best value is within threshold_ratio × range length of a boundary
+      2. If there are boundary issues, automatically expand the search range of the corresponding dimensions
+      3. After expansion, reset the study and continue searching until all parameters stabilize inside the intervals
     """
 
     def __init__(self, threshold_ratio: float = 0.10,
@@ -127,11 +127,11 @@ class BoundaryChecker:
                  max_rounds: int = 5):
         """
         Args:
-            threshold_ratio: 边界阈值比例 (默认 10%)
-                若 |best - low| ≤ threshold_ratio × range_len
-                或 |high - best| ≤ threshold_ratio × range_len → 触发扩展
-            expand_factor: 扩展因子 (默认 2.0 倍)
-            max_rounds: 最大自适应轮数 (防止无限循环)
+            threshold_ratio: boundary threshold ratio (default 10%)
+                If |best - low| ≤ threshold_ratio × range_len
+                or |high - best| ≤ threshold_ratio × range_len → trigger expansion
+            expand_factor: expansion factor (default 2.0×)
+            max_rounds: maximum number of adaptive rounds (prevents infinite loops)
         """
         self.threshold_ratio = threshold_ratio
         self.expand_factor = expand_factor
@@ -140,19 +140,19 @@ class BoundaryChecker:
     def check_single(self, dim: SearchDimension,
                      best_value: float) -> Optional[str]:
         """
-        检查单个维度的最优值是否靠近边界。
+        Check whether the best value of a single dimension is near the boundary.
 
         Returns:
-            None:  最优值在安全区间内
-            'low': 最优值靠近下界
-            'high': 最优值靠近上界
+            None:  best value is inside the safe interval
+            'low': best value is near the lower bound
+            'high': best value is near the upper bound
         """
         if dim.range_len <= 0:
             return None
 
         margin = dim.range_len * self.threshold_ratio
 
-        # 对数尺度: 在对数空间中检查
+        # Log scale: check in log space
         if dim.log_scale and dim.low > 0 and best_value > 0:
             log_low = math.log(dim.low)
             log_high = math.log(dim.high)
@@ -175,14 +175,14 @@ class BoundaryChecker:
     def check_all(self, search_spaces: Dict[str, SearchDimension],
                   best_params: Dict[str, float]) -> Dict[str, str]:
         """
-        检查所有搜索维度的边界状态。
+        Check the boundary status of all search dimensions.
 
         Args:
             search_spaces: {param_name: SearchDimension}
             best_params:   {param_name: best_value}
 
         Returns:
-            {param_name: 'low'|'high'}  仅返回有边界问题的维度
+            {param_name: 'low'|'high'}  returns only dimensions with boundary issues
         """
         issues = {}
         for name, dim in search_spaces.items():
@@ -196,14 +196,14 @@ class BoundaryChecker:
     def expand_spaces(self, search_spaces: Dict[str, SearchDimension],
                       issues: Dict[str, str]) -> Dict[str, SearchDimension]:
         """
-        对有边界问题的维度扩展搜索范围。
+        Expand the search range for dimensions with boundary issues.
 
         Args:
-            search_spaces: 当前搜索空间 (原地修改)
+            search_spaces: current search space (modified in place)
             issues: {param_name: 'low'|'high'}
 
         Returns:
-            修改后的 search_spaces
+            modified search_spaces
         """
         for name, direction in issues.items():
             if name not in search_spaces:
@@ -223,7 +223,7 @@ class BoundaryChecker:
     def print_report(self, search_spaces: Dict[str, SearchDimension],
                      best_params: Dict[str, float],
                      boundary_issues: Dict[str, str]):
-        """打印边界检测报告。"""
+        """Print the boundary-detection report."""
         print(f'\n{"="*60}')
         print('边界检测报告')
         print(f'{"="*60}')
@@ -266,29 +266,29 @@ class BoundaryChecker:
 
 def create_default_search_spaces() -> Dict[str, SearchDimension]:
     """
-    创建默认的超参数搜索空间（修复断裂后重置版）。
+    Create the default hyperparameter search space (reset version after fixing the pipeline break).
 
-    变更说明 (修复 pipeline 断裂后):
-      - 6 个噪声增强参数在之前扫描中未实际生效 (未传入 AdvancedNoiseAugmentor),
-        其"最优值"无意义, 已重置为 [0.0, 1.0] 全范围探索
-      - 其余 14 个参数在噪声增强默认值环境下优化, 环境大致正确,
-        保留精调中心但适度放宽 (±60% 区间长度) 以应对噪声参数可调后的最优值偏移
-      - 学习率/权重衰减 (log 尺度) 维持不变, 已覆盖足够范围
+    Change notes (after fixing the pipeline break):
+      - The 6 noise-augmentation parameters were not actually active in previous scans (not passed to AdvancedNoiseAugmentor),
+        so their "optimal values" were meaningless and have been reset to the full [0.0, 1.0] range for exploration
+      - The other 14 parameters were optimized under default noise-augmentation values, so the environment was roughly correct;
+        keep their tuned centers but moderately widen (±60% of interval length) to handle optimal-value shifts once noise parameters are tunable
+      - Learning rate / weight decay (log scale) stay unchanged; the covered range is already sufficient
 
-    覆盖对模型性能影响显著的超参数:
-      - 优化器参数: learning_rate, weight_decay
-      - 损失权重: 各损失项 λ
-      - 损失内部参数: push_pos_scale, contrastive_margin
-      - 噪声增强: 6 种增强策略的应用概率 (全范围重置)
-      - MC Dropout 伪标签: top_pct, bottom_pct
-      - 正则化: dropout_rate, grl_lambda
+    Cover hyperparameters that significantly affect model performance:
+      - Optimizer parameters: learning_rate, weight_decay
+      - Loss weights: λ of each loss term
+      - Intra-loss parameters: push_pos_scale, contrastive_margin
+      - Noise augmentation: application probability of 6 augmentation strategies (full-range reset)
+      - MC Dropout pseudo-labels: top_pct, bottom_pct
+      - Regularization: dropout_rate, grl_lambda
 
     Returns:
         {param_name: SearchDimension}
     """
     spaces = {}
 
-    # ---- 优化器参数 (log 尺度, 维持不变) ----
+    # ---- Optimizer parameters (log scale, unchanged) ----
     spaces['learning_rate'] = SearchDimension(
         'learning_rate', 1e-3, 1e-2, log_scale=True,
         description='学习率 (AdamW)')
@@ -296,7 +296,7 @@ def create_default_search_spaces() -> Dict[str, SearchDimension]:
         'weight_decay', 1e-6, 2e-2, log_scale=True,
         description='权重衰减系数')
 
-    # ---- 损失权重 (放宽 ±60%) ----
+    # ---- Loss weights (widened ±60%) ----
     spaces['lambda_smoothness_pre'] = SearchDimension(
         'lambda_smoothness_pre', 0.240, 0.554, log_scale=False,
         description='压前平滑损失权重')
@@ -313,7 +313,7 @@ def create_default_search_spaces() -> Dict[str, SearchDimension]:
         'lambda_domain', 0.055, 0.369, log_scale=False,
         description='域对抗损失权重')
 
-    # ---- 损失内部参数 (放宽 ±60%) ----
+    # ---- Intra-loss parameters (widened ±60%) ----
     spaces['push_pos_scale'] = SearchDimension(
         'push_pos_scale', 1.19, 13.35, log_scale=False,
         description='正样本推动缩放系数')
@@ -321,7 +321,7 @@ def create_default_search_spaces() -> Dict[str, SearchDimension]:
         'contrastive_margin', 0.251, 0.539, log_scale=False,
         description='对比损失 margin')
 
-    # ---- 噪声增强概率 (全范围重置: 修复断裂后之前的最优值无效) ----
+    # ---- Noise-augmentation probabilities (full-range reset: previous optima invalid after the fix) ----
     spaces['amplitude_noise_prob'] = SearchDimension(
         'amplitude_noise_prob', 0.0, 1.0, log_scale=False,
         description='幅值噪声概率')
@@ -341,7 +341,7 @@ def create_default_search_spaces() -> Dict[str, SearchDimension]:
         'frequency_masking_prob', 0.0, 1.0, log_scale=False,
         description='频段掩蔽概率')
 
-    # ---- MC Dropout 伪标签参数 (放宽 ±60%) ----
+    # ---- MC Dropout pseudo-label parameters (widened ±60%) ----
     spaces['mc_top_pct'] = SearchDimension(
         'mc_top_pct', 0.0, 0.252, log_scale=False,
         description='伪标签正样本百分位')
@@ -349,7 +349,7 @@ def create_default_search_spaces() -> Dict[str, SearchDimension]:
         'mc_bottom_pct', 0.224, 0.480, log_scale=False,
         description='伪标签负样本百分位')
 
-    # ---- 正则化参数 (放宽 ±60%) ----
+    # ---- Regularization parameters (widened ±60%) ----
     spaces['dropout_rate'] = SearchDimension(
         'dropout_rate', 0.025, 0.313, log_scale=False,
         description='Dropout 比率')

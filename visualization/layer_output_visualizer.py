@@ -1,24 +1,25 @@
 """
-模型各层输出可视化 — 输入为标签=1 的真实(现场)数据
+Layer-by-layer output visualization of the model — input is labeled (field) data with label=1
 ====================================================
 
-目的: 展示 PhysicsGuidedSiameseNet 单塔编码器在一条正样本
-      (label=1, 压裂段) 上逐层的前向输出, 观察特征从原始波形
-      → 物理先验 → Stem → Hybrid 编码块 → 池化/门控 → 标量输出
-      的演化过程, 以及 pre/post 双分支在各层的表征分离程度。
+Purpose: display the layer-by-layer forward outputs of the single-tower encoder of
+      PhysicsGuidedSiameseNet on one positive sample (label=1, fractured interval),
+      observing how features evolve from raw waveform
+      → physical priors → Stem → Hybrid encoder blocks → pooling/gating → scalar output,
+      and the degree of representation separation between the pre/post branches at each layer.
 
-捕获的层输出 (pre / post 双分支各一份):
-  L0  归一化输入波形            (8, 400)
-  L1  物理特征提取器            (56, 400) = 7类物理特征 × 8道
-  L2  Stem 降维                 (dim, 400)
-  L3  HybridEncoderBlock × N    (400, dim)
-  L4  自适应融合池化            (dim,)
-  L5  通道门控权重 + 门控特征   (dim,)
-  L6  标量头输出 log_f → log_R / R / confidence
+Captured layer outputs (one set per pre/post branch):
+  L0  normalized input waveform            (8, 400)
+  L1  physical feature extractor           (56, 400) = 7 physical feature types × 8 channels
+  L2  Stem dimension reduction             (dim, 400)
+  L3  HybridEncoderBlock × N               (400, dim)
+  L4  adaptive fusion pooling              (dim,)
+  L5  channel gate weights + gated features (dim,)
+  L6  scalar head output log_f → log_R / R / confidence
 
-输出: visualization/outputs/layer_visualization/ 下的 5 张图 + npz 数值。
+Output: 5 figures + npz values under visualization/outputs/layer_visualization/.
 
-用法:
+Usage:
     python visualization/layer_output_visualizer.py
     python visualization/layer_output_visualizer.py --sample_idx 72
     python visualization/layer_output_visualizer.py --npy <path> --ckpt <path>
@@ -42,7 +43,7 @@ sys.path.insert(0, ROOT)
 from pgsn.model import PhysicsGuidedSiameseNet
 from pgsn.compat import load_checkpoint
 
-# ---------- 全局绘图配置 (Petroleum Science 期刊风格) ----------
+# ---------- Global plot configuration (Petroleum Science journal style) ----------
 plt.rcParams.update({
     'font.family': 'serif',
     'font.serif': ['Times New Roman', 'DejaVu Serif'],
@@ -69,32 +70,32 @@ plt.rcParams.update({
     'legend.frameon': False,
 })
 
-# 物理特征提取器输出 56ch 的分组 (每组 8ch, 对应 8 个接收器)
+# Grouping of the 56-ch physical feature extractor output (8 ch per group, corresponding to 8 receivers)
 FEATURE_TYPES = [
     'Raw waveform', 'Sliding RMS', 'Hilbert envelope', 'Envelope slope',
     'Instantaneous freq.', 'Log envelope', 'Envelope$^2$',
 ]
 
-# 每类物理特征一个配色 (ColorBrewer Dark2, 7 色定性色板, 黑白打印仍可区分),
-# 同一特征在全部子图中颜色一致, 便于跨道对比识别。
+# One color per physical feature type (ColorBrewer Dark2, 7-color qualitative palette, still distinguishable in B&W print);
+# the same feature keeps the same color across all subplots for easy cross-channel comparison.
 FEATURE_COLORS = [
-    '#1b9e77',  # Raw waveform        — 深青绿
-    '#d95f02',  # Sliding RMS         — 橙红
-    '#7570b3',  # Hilbert envelope    — 青紫
-    '#e7298a',  # Envelope slope      — 洋红
-    '#66a61e',  # Instantaneous freq. — 黄绿
-    '#e6ab02',  # Log envelope        — 金黄
-    '#a6761d',  # Envelope$^2$        — 土棕
+    '#1b9e77',  # Raw waveform        — dark teal
+    '#d95f02',  # Sliding RMS         — orange-red
+    '#7570b3',  # Hilbert envelope    — blue-purple
+    '#e7298a',  # Envelope slope      — magenta
+    '#66a61e',  # Instantaneous freq. — yellow-green
+    '#e6ab02',  # Log envelope        — golden yellow
+    '#a6761d',  # Envelope$^2$        — earthy brown
 ]
-FEATURE_LINEWIDTH = 0.7  # 期刊多曲线叠放: 细线区分曲线, 同时保证缩印后可辨
+FEATURE_LINEWIDTH = 0.7  # Journal multi-curve overlay: thin lines separate curves while remaining legible after shrinking
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  模型与数据加载
+#  Model and data loading
 # ═══════════════════════════════════════════════════════════════════
 
 def load_model(ckpt_path: str, device: torch.device):
-    """从训练好的 checkpoint 构建模型并加载权重。"""
+    """Build the model from a trained checkpoint and load the weights."""
     ckpt = load_checkpoint(ckpt_path, device=device)
     cfg = ckpt['config']
     num_domains = cfg.num_domains if cfg.use_domain_adversarial else 0
@@ -122,7 +123,7 @@ def load_model(ckpt_path: str, device: torch.device):
 
 
 def resolve_npy_path(path: str) -> str:
-    """解析数据路径: 可为单个 .npy 文件或目录 (自动扫描首个有标签文件)。"""
+    """Resolve the data path: may be a single .npy file or a directory (automatically scans for the first labeled file)."""
     if os.path.isfile(path):
         return path
     if os.path.isdir(path):
@@ -139,11 +140,11 @@ def resolve_npy_path(path: str) -> str:
 
 
 def load_positive_sample(npy_path: str, sample_idx=None, seed: int = 42):
-    """加载有标签现场数据中的一个 label=1 样本 (默认随机抽取)。
+    """Load one label=1 sample from labeled field data (randomly selected by default).
 
     Args:
-        sample_idx: 指定索引; None 时从全部正样本中随机抽取一个
-        seed: 随机种子 (保证可复现)
+        sample_idx: Specific index; if None, randomly pick one from all positive samples
+        seed: Random seed (for reproducibility)
 
     Returns:
         pre:  (8, 400) float32
@@ -160,7 +161,7 @@ def load_positive_sample(npy_path: str, sample_idx=None, seed: int = 42):
         raise ValueError(f'{npy_path} 中没有 label=1 的样本')
 
     if sample_idx is None:
-        # 从全部正样本中随机抽取一个
+        # Randomly pick one from all positive samples
         rng = np.random.default_rng(seed)
         sample_idx = int(rng.choice(pos_idx))
         print(f'  [Random] 从 {len(pos_idx)} 个正样本中随机抽取 (seed={seed})')
@@ -187,25 +188,25 @@ def load_positive_sample(npy_path: str, sample_idx=None, seed: int = 42):
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  逐层输出捕获
+#  Layer-by-layer output capture
 # ═══════════════════════════════════════════════════════════════════
 
 def normalize_like_model(pre: torch.Tensor, post: torch.Tensor):
-    """复现模型内部的 pre/post abs-max 归一化。各 (B, 8, 400)。"""
+    """Reproduce the model's internal pre/post abs-max normalization. Shape (B, 8, 400) each."""
     pre = pre / (pre.abs().amax(dim=2, keepdim=True) + 1e-8)
     post = post / (post.abs().amax(dim=2, keepdim=True) + 1e-8)
     return pre, post
 
 
 def capture_layer_outputs(model, pre_norm: torch.Tensor, post_norm: torch.Tensor):
-    """对共享编码器逐层注册 forward hook, 分别前向 pre/post 捕获输出。
+    """Register forward hooks on the shared encoder layer by layer and capture outputs from separate pre/post forward passes.
 
     Returns:
         feats: dict[branch][layer_name] -> numpy
             branch: 'pre' / 'post'
             layer_name: 'physics'(56,400), 'stem'(dim,400),
                         'block_0'..'block_N-1'(400,dim), 'pool'(dim,)
-        gate_w: dict[branch] -> (dim,) 通道门控权重
+        gate_w: dict[branch] -> (dim,) channel gate weights
     """
     enc = model.sharedEncoder
     captured = {}
@@ -233,7 +234,7 @@ def capture_layer_outputs(model, pre_norm: torch.Tensor, post_norm: torch.Tensor
                 }
                 feats[branch]['log_f'] = float(log_f.squeeze().cpu())
                 feats[branch]['pooled_gated'] = pooled.squeeze(0).cpu().numpy()
-                # 通道门控权重 (SE-like sigmoid 输出)
+                # Channel gate weights (SE-like sigmoid output)
                 gw = torch.sigmoid(
                     enc.channel_gate.gate[2](
                         torch.relu(enc.channel_gate.gate[0](pooled))
@@ -252,7 +253,7 @@ def cosine(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def layer_similarity(feats, pre_in, post_in):
-    """各层 pre/post 表征余弦相似度 (序列层先对时间维平均)。"""
+    """Cosine similarity of pre/post representations at each layer (sequence layers are averaged over time first)."""
     names, sims = ['Input'], [cosine(pre_in, post_in)]
     for key in ['physics', 'stem'] + \
                sorted(k for k in feats['pre'] if k.startswith('block_')) + \
@@ -267,20 +268,20 @@ def layer_similarity(feats, pre_in, post_in):
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  绘图辅助
+#  Plotting helpers
 # ═══════════════════════════════════════════════════════════════════
 
 def _time_axis(cfg):
     return np.arange(400) * cfg.dt * 1000.0  # ms
 
 
-# 压前/压后统一配色: 黑=压前, 红=压后 (ColorBrewer 纯正红)
+# Unified pre/post-fracturing colors: black = pre-fracturing, red = post-fracturing (pure ColorBrewer red)
 PRE_COLOR = '#000000'
 POST_COLOR = '#E31A1C'
 
 
 def _pct_clip(data, p=2.0):
-    """百分位截断 + 归一化到 [0,1]。"""
+    """Percentile clipping + normalization to [0,1]."""
     vlo, vhi = np.percentile(data, [p, 100 - p])
     return np.clip(data, vlo, vhi), vlo, vhi
 
@@ -296,10 +297,10 @@ def _style_axes(ax, xlabel=None, ylabel=None):
 
 
 def plot_input_waveform(pre_in, post_in, cfg, save_path):
-    """L0 — 归一化输入波形阵列 (压前/压后同图叠加: 黑=压前, 红=压后)。
+    """L0 — normalized input waveform array (pre/post overlaid in the same plot: black = pre-fracturing, red = post-fracturing).
 
-    仅绘制波形数据, 不绘制包络, 无图题。
-    save_path 为不含扩展名的基名, 同时输出 .png 与 .tif。
+    Waveform data only, no envelope, no title.
+    save_path is a base name without extension; both .png and .tif are written.
     """
     from matplotlib.lines import Line2D
     t = _time_axis(cfg)
@@ -320,7 +321,7 @@ def plot_input_waveform(pre_in, post_in, cfg, save_path):
     ax.set_xlabel('Time (ms)')
     ax.set_ylabel('Receiver channel')
 
-    # 图例: 矩形框 (黑=压前, 红=压后)
+    # Legend: boxed (black = pre-fracturing, red = post-fracturing)
     handles = [Line2D([0], [0], color=PRE_COLOR, lw=1.0, label='Pre-fracture'),
                Line2D([0], [0], color=POST_COLOR, lw=1.0, label='Post-fracture')]
     ax.legend(handles=handles, loc='upper right', frameon=True, fancybox=False,
@@ -334,10 +335,10 @@ def plot_input_waveform(pre_in, post_in, cfg, save_path):
 
 
 def plot_input_waveform_single(branch_in, cfg, save_path, legend_label):
-    """L0 拆分图 — 归一化输入波形阵列 (仅压前或仅压后, 统一黑色)。
+    """L0 split figure — normalized input waveform array (pre-fracturing or post-fracturing only, all black).
 
-    其余布局/坐标轴/图例样式与 plot_input_waveform 保持一致;
-    save_path 为不含扩展名的基名, 同时输出 .png 与 .tif。
+    The rest of the layout/axes/legend style matches plot_input_waveform;
+    save_path is a base name without extension; both .png and .tif are written.
     """
     from matplotlib.lines import Line2D
     t = _time_axis(cfg)
@@ -355,7 +356,7 @@ def plot_input_waveform_single(branch_in, cfg, save_path, legend_label):
     ax.set_xlabel('Time (ms)')
     ax.set_ylabel('Receiver channel')
 
-    # 图例: 单条目 (黑色波形)
+    # Legend: single entry (black waveform)
     handles = [Line2D([0], [0], color=PRE_COLOR, lw=1.0, label=legend_label)]
     ax.legend(handles=handles, loc='upper right', frameon=True, fancybox=False,
               edgecolor='black', framealpha=1.0, handlelength=1.6)
@@ -368,18 +369,18 @@ def plot_input_waveform_single(branch_in, cfg, save_path, legend_label):
 
 
 def plot_physics_features(feats, cfg, save_path):
-    """L1 — 8 个接收道各一个子图, 子图内合置该道 7 类特征波形。
+    """L1 — one subplot per receiver channel (8 total), overlaying that channel's 7 feature waveforms.
 
-    仅绘制 pre-fracture (压前) 信号, 不叠加 post 分支;
-    每类特征按幅值归一化后竖向偏移叠放, 每类特征使用专属配色 (同一特征全图颜色一致),
-    无图题。save_path 为不含扩展名的基名, 同时输出 .png 与 .tif。
+    Plot only the pre-fracture signal, without overlaying the post branch;
+    each feature type is amplitude-normalized and vertically offset, with its own color (same feature keeps the same color across the figure),
+    no title. save_path is a base name without extension; both .png and .tif are written.
     """
     t = _time_axis(cfg)
     fig, axes = plt.subplots(4, 2, figsize=(11.0, 9.0), sharex=True)
     step = 2.2
     for ch in range(8):
         ax = axes[ch // 2, ch % 2]
-        # 仅压前信号, 每类特征单独幅值归一化, 按特征类别着色 (跨子图颜色一致)
+        # Pre-fracturing signal only; each feature type amplitude-normalized separately and colored by feature category (consistent across subplots)
         amps = [float(np.abs(feats['pre']['physics'][g * 8 + ch]).max()) + 1e-12
                 for g in range(7)]
         for g in range(7):
@@ -405,7 +406,7 @@ def plot_physics_features(feats, cfg, save_path):
 
 
 def plot_encoder_maps(feats, cfg, save_path):
-    """L2/L3 — Stem + 各 HybridEncoderBlock 输出热图 (dim×400, pre/post 对比)。"""
+    """L2/L3 — heatmaps of Stem + each HybridEncoderBlock output (dim×400, pre/post comparison)."""
     t = _time_axis(cfg)
     layer_keys = ['stem'] + sorted(k for k in feats['pre'] if k.startswith('block_'))
     layer_labels = ['Stem (Conv1d→BN→GELU)'] + \
@@ -416,11 +417,11 @@ def plot_encoder_maps(feats, cfg, save_path):
     for r, (key, lab) in enumerate(zip(layer_keys, layer_labels)):
         m_pre = feats['pre'][key]    # stem:(dim,400); block:(400,dim)
         m_post = feats['post'][key]
-        # block 输出 (400, dim) → 转置为 (dim, 400)
+        # block output (400, dim) → transpose to (dim, 400)
         if key.startswith('block_'):
             m_pre = m_pre.T
             m_post = m_post.T
-        # 每层 pre/post 共享对称色标 (百分位截断)
+        # Each layer shares a symmetric color scale for pre/post (percentile clipping)
         joined = np.concatenate([m_pre.ravel(), m_post.ravel()])
         vlo, vhi = np.percentile(joined, [2, 98])
         lim = max(abs(vlo), abs(vhi))
@@ -440,7 +441,7 @@ def plot_encoder_maps(feats, cfg, save_path):
             _style_axes(ax)
             if r < n - 1:
                 ax.set_xticklabels([])
-        # 每层右侧 colorbar
+        # Colorbar on the right of each layer
         div = make_axes_locatable(axes[r, 1] if n > 1 else axes[1])
         cax = div.append_axes('right', size='2.5%', pad=0.05)
         cb = fig.colorbar(im, cax=cax)
@@ -453,14 +454,14 @@ def plot_encoder_maps(feats, cfg, save_path):
 
 
 def plot_pool_gate_similarity(feats, gate_w, sim_names, sim_vals, save_path):
-    """L4/L5 — 池化向量、通道门控权重与各层 pre/post 余弦相似度。"""
+    """L4/L5 — pooled vectors, channel gate weights, and layer-wise pre/post cosine similarity."""
     fig = plt.figure(figsize=(8.6, 5.8))
     gs = gridspec.GridSpec(2, 2, hspace=0.45, wspace=0.28)
 
     dim = feats['pre']['pool'].shape[0]
     xs = np.arange(dim)
 
-    # (a) 池化特征向量 pre vs post (黑=压前, 红=压后)
+    # (a) Pooled feature vectors pre vs post (black = pre-fracturing, red = post-fracturing)
     ax_a = fig.add_subplot(gs[0, :])
     ax_a.plot(xs, feats['pre']['pool'], '-', color=PRE_COLOR, lw=0.9,
               label='Pre-fracture')
@@ -475,7 +476,7 @@ def plot_pool_gate_similarity(feats, gate_w, sim_names, sim_vals, save_path):
     ax_a.spines['right'].set_visible(False)
     ax_a.tick_params(direction='in', labelsize=7)
 
-    # (b) 通道门控权重
+    # (b) Channel gate weights
     ax_b = fig.add_subplot(gs[1, 0])
     ax_b.plot(xs, gate_w['pre'], '-', color=PRE_COLOR, lw=1.0, label='Pre')
     ax_b.plot(xs, gate_w['post'], '-', color=POST_COLOR, lw=1.0, label='Post')
@@ -487,7 +488,7 @@ def plot_pool_gate_similarity(feats, gate_w, sim_names, sim_vals, save_path):
     ax_b.spines['right'].set_visible(False)
     ax_b.tick_params(direction='in', labelsize=7)
 
-    # (c) 各层 pre/post 余弦相似度 → 表征分离过程
+    # (c) Layer-wise pre/post cosine similarity → representation separation process
     ax_c = fig.add_subplot(gs[1, 1])
     display = ['Input', 'Physics', 'Stem', 'Blk 1', 'Blk 2', 'Blk 3', 'Blk 4',
                'Pool', 'Gated']
@@ -510,13 +511,13 @@ def plot_pool_gate_similarity(feats, gate_w, sim_names, sim_vals, save_path):
 
 
 def plot_output_summary(feats, outputs, save_path):
-    """L6 — 最终输出汇总: log_f / log_R / R / confidence (无图题)。"""
+    """L6 — final output summary: log_f / log_R / R / confidence (no title)."""
     log_f_pre, log_f_post, log_R, R, conf = outputs
 
     fig, axes = plt.subplots(1, 3, figsize=(7.8, 2.7),
                              gridspec_kw={'width_ratios': [1.2, 1, 1]})
 
-    # (a) log_f pre/post 与 log_R (黑=压前, 红=压后)
+    # (a) log_f pre/post and log_R (black = pre-fracturing, red = post-fracturing)
     ax = axes[0]
     xs = np.arange(3)
     vals = [log_f_pre, log_f_post, log_R]
@@ -549,7 +550,7 @@ def plot_output_summary(feats, outputs, save_path):
     ax.spines['right'].set_visible(False)
     ax.tick_params(direction='in', labelsize=7)
 
-    # (c) confidence 仪表盘式条形
+    # (c) Confidence gauge-style bar
     ax = axes[2]
     ax.barh([0], [conf], color='seagreen' if conf > 0 else 'firebrick',
             edgecolor='k', linewidth=0.5, height=0.5)
@@ -571,7 +572,7 @@ def plot_output_summary(feats, outputs, save_path):
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  主流程
+#  Main flow
 # ═══════════════════════════════════════════════════════════════════
 
 def main():
@@ -599,7 +600,7 @@ def main():
     print(f'[Env] device = {device}')
     os.makedirs(args.output_dir, exist_ok=True)
 
-    # ---- 1. 加载模型与样本 ----
+    # ---- 1. Load model and sample ----
     model, cfg = load_model(args.ckpt, device)
     pre, post, meta = load_positive_sample(
         resolve_npy_path(args.npy), args.sample_idx, args.seed)
@@ -607,7 +608,7 @@ def main():
     pre_t = torch.from_numpy(pre).float().unsqueeze(0).to(device)    # (1,8,400)
     post_t = torch.from_numpy(post).float().unsqueeze(0).to(device)
 
-    # ---- 2. 完整模型前向 (验证最终输出) ----
+    # ---- 2. Full model forward pass (verify final output) ----
     x = torch.cat([pre_t, post_t], dim=1)                            # (1,16,400)
     with torch.no_grad():
         log_f_post, log_f_pre, log_R, R_value, confidence, _ = model(x)
@@ -617,7 +618,7 @@ def main():
           f'log_R={outputs[2]:+.4f}, R={outputs[3]:.4f}, '
           f'confidence={outputs[4]:+.4f}')
 
-    # ---- 3. 归一化 + 逐层捕获 ----
+    # ---- 3. Normalization + layer-by-layer capture ----
     pre_norm, post_norm = normalize_like_model(pre_t, post_t)
     # pre_norm, post_norm = normalize_per_channel(pre_t), normalize_per_channel(post_t)
     feats, gate_w = capture_layer_outputs(model, pre_norm, post_norm)
@@ -629,13 +630,13 @@ def main():
     for n, s in zip(sim_names, sim_vals):
         print(f'    {n:12s} {s:+.4f}')
 
-    # ---- 4. 绘图 ----
+    # ---- 4. Plot ----
     print('\n[Step] 生成各层可视化 ...')
     od = args.output_dir
     plot_input_waveform(pre_norm.squeeze(0).cpu().numpy(),
                         post_norm.squeeze(0).cpu().numpy(),
                         cfg, os.path.join(od, 'fig_layer0_input'))
-    # 拆分图: 压前/压后各自单独一张, 均使用黑色波形 (其余与原图一致)
+    # Split figures: separate figure for pre and post, both using black waveform (everything else same as original)
     plot_input_waveform_single(pre_norm.squeeze(0).cpu().numpy(),
                                cfg, os.path.join(od, 'fig_layer0_input_pre'),
                                'Pre-fracture')
@@ -651,7 +652,7 @@ def main():
     plot_output_summary(feats, outputs,
                         os.path.join(od, 'fig_layer6_outputs.png'))
 
-    # ---- 5. 保存数值 ----
+    # ---- 5. Save values ----
     np.savez(os.path.join(od, 'layer_outputs.npz'),
              input_pre=pre_norm.squeeze(0).cpu().numpy(),
              input_post=post_norm.squeeze(0).cpu().numpy(),

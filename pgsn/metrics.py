@@ -1,8 +1,8 @@
 """
-评估指标 — 按井宏平均 AUPRC 和归一化指标 AUPRC_norm。
+Evaluation metrics — per-well macro-averaged AUPRC and the normalized metric AUPRC_norm.
 
 AUPRC_norm = (AUPRC − pos_rate) / (1 − pos_rate)
-  消除正负样本不平衡带来的 AUPRC 虚高，归一化到 [0, 1]。
+  Removes the inflation of AUPRC caused by positive/negative class imbalance, normalized to [0, 1].
 """
 import numpy as np
 import torch
@@ -16,15 +16,15 @@ def well_wise_auprc(
     well_ids: np.ndarray,
 ) -> float:
     """
-    按井宏平均计算 AUPRC。
+    Compute AUPRC using per-well macro-averaging.
 
     Args:
-        probs:    (N,) 预测概率 [0, 1]
-        labels:   (N,) 二值标签 {0, 1}
-        well_ids: (N,) 井 ID
+        probs:    (N,) predicted probabilities in [0, 1]
+        labels:   (N,) binary labels {0, 1}
+        well_ids: (N,) well IDs
 
     Returns:
-        AUPRC (宏平均)
+        AUPRC (macro-averaged)
     """
     unique_wells = np.unique(well_ids)
     auprc_list = []
@@ -34,7 +34,7 @@ def well_wise_auprc(
         y_true = labels[mask]
         y_prob = probs[mask]
 
-        # 单类别时无法计算 AUPRC，跳过
+        # AUPRC cannot be computed for a single class; skip
         if len(np.unique(y_true)) < 2:
             continue
 
@@ -54,14 +54,14 @@ def compute_pos_rate(
     well_ids: np.ndarray,
 ) -> float:
     """
-    按井宏平均计算正样本率。
+    Compute the positive sample rate using per-well macro-averaging.
 
     Args:
-        labels:   (N,) 二值标签
-        well_ids: (N,) 井 ID
+        labels:   (N,) binary labels
+        well_ids: (N,) well IDs
 
     Returns:
-        宏平均正样本率
+        Macro-averaged positive sample rate
     """
     unique_wells = np.unique(well_ids)
     rates = []
@@ -83,14 +83,14 @@ def compute_auprc_norm(
     well_ids: np.ndarray,
 ) -> Dict[str, float]:
     """
-    计算归一化 AUPRC 及相关指标。
+    Compute normalized AUPRC and related metrics.
 
     AUPRC_norm = (AUPRC − pos_rate) / (1 − pos_rate)
 
-    含义:
-      - AUPRC_norm = 0: 随机水平 (AUPRC = pos_rate)
-      - AUPRC_norm = 1: 完美分类 (AUPRC = 1)
-      - 负值: 比随机还差
+    Meaning:
+      - AUPRC_norm = 0: random level (AUPRC = pos_rate)
+      - AUPRC_norm = 1: perfect classification (AUPRC = 1)
+      - Negative value: worse than random
 
     Returns:
         {'AUPRC': ..., 'pos_rate': ..., 'AUPRC_norm': ...}
@@ -98,7 +98,7 @@ def compute_auprc_norm(
     auprc = well_wise_auprc(probs, labels, well_ids)
     pos_rate = compute_pos_rate(labels, well_ids)
 
-    # 防止除零
+    # Prevent division by zero
     denom = max(1.0 - pos_rate, 1e-8)
     auprc_norm = (auprc - pos_rate) / denom
 
@@ -115,12 +115,12 @@ def batch_metrics(
     threshold: float = 0.5,
 ) -> Dict[str, float]:
     """
-    单 batch 的分类指标。
+    Classification metrics for a single batch.
 
     Args:
-        probs:  (B,) 预测概率
-        labels: (B,) 二值标签
-        threshold: 二值化阈值
+        probs:  (B,) predicted probabilities
+        labels: (B,) binary labels
+        threshold: binarization threshold
 
     Returns:
         {'accuracy': ..., 'precision': ..., 'recall': ...}
@@ -131,7 +131,7 @@ def batch_metrics(
 
     acc = accuracy_score(labels_np, preds_np)
 
-    # 处理全正/全负情况
+    # Handle all-positive/all-negative cases
     try:
         prec = precision_score(labels_np, preds_np, zero_division=0)
     except ValueError:
@@ -155,11 +155,11 @@ def validate_and_compute_metrics(
     device: torch.device,
 ) -> Dict[str, float]:
     """
-    在验证集上完整评估，返回 AUPRC_norm 及相关指标。
+    Run a full evaluation on the validation set and return AUPRC_norm and related metrics.
 
     Args:
         model:      DualStreamSiameseNet
-        val_loader: 验证集 DataLoader
+        val_loader: validation set DataLoader
         device:     torch device
 
     Returns:
@@ -177,7 +177,7 @@ def validate_and_compute_metrics(
 
             outputs = model(x)
             confidence = outputs[4]  # (B, 1) confidence ∈ (−1, 1)
-            # 将 confidence 映射到 [0,1] 用于 AUPRC 计算
+            # Map confidence to [0,1] for AUPRC computation
             score = (confidence.squeeze(-1) + 1.0) / 2.0
 
             all_probs.append(score.cpu().numpy().flatten())

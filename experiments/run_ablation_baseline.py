@@ -1,19 +1,19 @@
 """
-消融实验 + Baseline对比实验 (hpo — 复用原版训练基础设施)
+Ablation experiments + baseline comparison experiments (hpo — reusing the original training infrastructure)
 ========================================================
-消融: Full / No-Physics / No-Domain / No-Semi / No-Augment (×3 seeds)
+Ablation: Full / No-Physics / No-Domain / No-Semi / No-Augment (×3 seeds)
 Baseline: ResNet-1D / SE-ResNet / Transformer / Traditional (×3 seeds)
 
-关键修复 (vs pgsn):
-- 直接复用 pgsn/train.py 的 build_combined_loader + train_one_epoch
-- simulation_ratio=0.5 域均衡采样
-- 文件日志 (experiments/results/run_YYYYMMDD_HHMMSS.log)
-- epochs=300, patience=15 (与原版一致)
+Key fixes (vs pgsn):
+- Directly reuse build_combined_loader + train_one_epoch from pgsn/train.py
+- simulation_ratio=0.5 domain-balanced sampling
+- File logging (experiments/results/run_YYYYMMDD_HHMMSS.log)
+- epochs=300, patience=15 (consistent with the original)
 
-评估: 验证集 + 测试集(测试集) 
-输出: experiments/results/ablation_baseline_results.json
+Evaluation: validation set + test set (测试集) 
+Output: experiments/results/ablation_baseline_results.json
 
-用法: python experiments/run_ablation_baseline.py [--quick]
+Usage: python experiments/run_ablation_baseline.py [--quick]
       python experiments/run_ablation_baseline.py --baseline SEResNet1D --seeds 2024720707 42 10489 2026 2002
 """
 import os, sys, json, time, copy, random, argparse, logging
@@ -138,7 +138,7 @@ class ResNet1D(nn.Module):
 
 
 class SEBlock1D(nn.Module):
-    """Squeeze-and-Excitation 通道门控 (Hu et al., 2018)."""
+    """Squeeze-and-Excitation channel gating (Hu et al., 2018)."""
     def __init__(self, channels, reduction=8):
         super().__init__()
         hidden = max(channels // reduction, 4)
@@ -178,7 +178,7 @@ class SEBasicBlock1D(nn.Module):
 
 
 class SEResNet1D(nn.Module):
-    """SE-ResNet-1D baseline (~568K params). ResNet-1D + 通道门控 (SE block).
+    """SE-ResNet-1D baseline (~568K params). ResNet-1D + channel gating (SE block).
     Input: (B,16,400) → confidence."""
     def __init__(self, reduction=8):
         super().__init__()
@@ -267,7 +267,7 @@ class TransformerBaseline(nn.Module):
 
 
 # ═══════════════════════════════════════════════════════════
-#  Training (复用原版 build_combined_loader + train_one_epoch)
+#  Training (reuse the original build_combined_loader + train_one_epoch)
 # ═══════════════════════════════════════════════════════════
 
 def set_seed(seed):
@@ -284,17 +284,17 @@ def set_seed(seed):
 
 def train_model(model, gpu_data, config, device, use_semi=True, use_augment=True,
                 use_domain=True, max_epochs=300, patience=15, seed=42, logger=None):
-    """训练循环 — 直接复用 pgsn/train.py 的 build_combined_loader + train_one_epoch.
+    """Training loop — directly reuses build_combined_loader + train_one_epoch from pgsn/train.py.
 
-    注意: 种子必须在调用本函数之前 (创建模型之前) 设置, 与 pgsn/train.py 一致:
-    set_seed → 模型创建(消耗 RNG) → 训练(继续同一 RNG 流)。
-    若在此处重置种子会破坏与 pgsn 的逐位可复现性。
+    Note: the seed must be set before calling this function (before model creation), consistent with pgsn/train.py:
+    set_seed → model creation (consumes RNG) → training (continues the same RNG stream).
+    Resetting the seed here would break bitwise reproducibility with pgsn.
     """
     n_labeled = gpu_data['x_train'].shape[0]
     n_unlabeled = gpu_data['x_unlabeled'].shape[0] if use_semi else 0
     n_total = n_labeled + n_unlabeled
 
-    # 构建全局 GPU 张量
+    # Build global GPU tensors
     all_data_gpu = torch.zeros(n_total, 16, 400, device=device)
     all_labels_gpu = torch.zeros(n_total, device=device)
     all_is_sim = list(gpu_data['i_train'].cpu().numpy())
@@ -318,7 +318,7 @@ def train_model(model, gpu_data, config, device, use_semi=True, use_augment=True
         for wn, idxs in groups.items():
             unlabeled_by_well[wn] = {'data': all_data_gpu[n_labeled:][idxs], 'indices': idxs}
 
-    # 优化器 + 调度器
+    # Optimizer + scheduler
     optimizer = optim.AdamW(model.parameters(), lr=config.learning_rate,
                             weight_decay=config.weight_decay)
     sched_cfg = {
@@ -329,7 +329,7 @@ def train_model(model, gpu_data, config, device, use_semi=True, use_augment=True
     }
     scheduler, warmup_epochs = create_scheduler(optimizer, sched_cfg)
 
-    # 噪声增强
+    # Noise augmentation
     augmentor = None
     if use_augment:
         augmentor = AdvancedNoiseAugmentor(
@@ -341,7 +341,7 @@ def train_model(model, gpu_data, config, device, use_semi=True, use_augment=True
             frequency_masking_prob=config.frequency_masking_prob,
         )
 
-    # 损失函数
+    # Loss function
     criterion = CombinedLoss(
         lambda_smoothness_pre=config.lambda_smoothness_pre,
         lambda_smoothness_post=config.lambda_smoothness_post,
@@ -354,7 +354,7 @@ def train_model(model, gpu_data, config, device, use_semi=True, use_augment=True
         r_soft_cap=config.r_soft_cap,
     )
 
-    # 训练循环
+    # Training loop
     best_auprc_norm = -float('inf')
     best_state = None
     pat_counter = 0
@@ -365,7 +365,7 @@ def train_model(model, gpu_data, config, device, use_semi=True, use_augment=True
         current_lr = optimizer.param_groups[0]['lr']
         ramp_weight = min(1.0, (epoch - 1) / max(1, config.ramp_epochs)) * config.max_unsup_weight
 
-        # MC Dropout 伪标签
+        # MC Dropout pseudo-labels
         pseudo_labels = None
         if use_semi and unlabeled_by_well:
             pseudo_labels, _ = generate_pseudo_labels(
@@ -373,13 +373,13 @@ def train_model(model, gpu_data, config, device, use_semi=True, use_augment=True
                 top_pct=config.mc_top_pct, bottom_pct=config.mc_bottom_pct,
                 n_forward=config.mc_n_forward)
 
-        # 原版 build_combined_loader (域均衡 + simulation_ratio)
+        # Original build_combined_loader (domain-balanced + simulation_ratio)
         train_loader = build_combined_loader(
             all_data_gpu, all_labels_gpu, all_is_sim, all_source_names,
             all_domain_ids, n_labeled, pseudo_labels, ramp_weight,
             config.simulation_ratio, config.batch_size_labeled, logger=logger)
 
-        # 原版 train_one_epoch
+        # Original train_one_epoch
         loss_dict = train_one_epoch(
             model, train_loader, criterion, optimizer, device,
             config.grad_clip_norm, augmentor=augmentor,
@@ -389,7 +389,7 @@ def train_model(model, gpu_data, config, device, use_semi=True, use_augment=True
 
         scheduler.step()
 
-        # 验证 (原版 validate_epoch)
+        # Validation (original validate_epoch)
         val_metrics = validate_epoch(model, gpu_data, config, logger)
         auprc = val_metrics['AUPRC']
         auprc_norm = val_metrics['AUPRC_norm']
@@ -481,7 +481,7 @@ def evaluate_on_wells(model, data_root, device, wells, batch_size=128):
 
 
 def traditional_evaluate(data_root, wells):
-    """能量差方法: confidence = (E_post - E_pre) / (E_post + E_pre)."""
+    """Energy-difference method: confidence = (E_post - E_pre) / (E_post + E_pre)."""
     results = {}
     all_probs, all_labels, all_domains = [], [], []
     for well_name in wells:
@@ -551,7 +551,7 @@ def main():
     logger.info(f'Eval wells: {EVAL_WELLS} | Excluded: X6')
     logger.info(f'Log file: {log_file}')
 
-    # 加载数据
+    # Load data
     logger.info('Loading data...')
     config = TrainConfig()
     config.data_root = data_root
@@ -587,8 +587,8 @@ def main():
             logger.info(f'  Seed {seed}...')
             t0 = time.time()
 
-            # 关键修复: 必须在模型创建之前固定种子 (与 pgsn/train.py 一致),
-            # 否则模型初始权重不受种子控制, 相同 seed 无法复现 pgsn 结果
+            # Key fix: the seed must be fixed before model creation (consistent with pgsn/train.py),
+            # otherwise the initial model weights are not controlled by the seed and the same seed cannot reproduce pgsn results
             set_seed(seed)
 
             num_domains = len(gpu_data['domain_map']) if ab_cfg['use_domain'] else 0
@@ -643,7 +643,7 @@ def main():
         for seed in SEEDS:
             logger.info(f'  Seed {seed}...')
             t0 = time.time()
-            set_seed(seed)  # 模型创建前固定种子
+            set_seed(seed)  # fix seed before model creation
             model = ResNet1D().to(device)
             n_params = sum(p.numel() for p in model.parameters())
             logger.info(f'    Params: {n_params:,}')
@@ -667,7 +667,7 @@ def main():
         for seed in SEEDS:
             logger.info(f'  Seed {seed}...')
             t0 = time.time()
-            set_seed(seed)  # 模型创建前固定种子
+            set_seed(seed)  # fix seed before model creation
             model = SEResNet1D().to(device)
             n_params = sum(p.numel() for p in model.parameters())
             logger.info(f'    Params: {n_params:,}')
@@ -691,7 +691,7 @@ def main():
         for seed in SEEDS:
             logger.info(f'  Seed {seed}...')
             t0 = time.time()
-            set_seed(seed)  # 模型创建前固定种子
+            set_seed(seed)  # fix seed before model creation
             model = TransformerBaseline().to(device)
             n_params = sum(p.numel() for p in model.parameters())
             logger.info(f'    Params: {n_params:,}')
@@ -716,8 +716,8 @@ def main():
         logger.info(f'  {json.dumps(trad_results, indent=2, ensure_ascii=False, default=str)}')
 
     # ─── Save ───
-    # 子集运行时另存为独立文件 (匹配 *_ablation_baseline_results.json 以便可视化脚本合并),
-    # 避免覆盖已有的完整结果文件
+    # Subset runs are saved to a separate file (matching *_ablation_baseline_results.json so the visualization script can merge),
+    # to avoid overwriting an existing full results file
     if RUN_ALL:
         out_path = os.path.join(output_dir, 'ablation_baseline_results.json')
     else:

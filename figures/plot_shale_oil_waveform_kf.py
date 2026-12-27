@@ -1,23 +1,23 @@
 """
-页岩-石油 波形与 k-f 散点图（期刊投稿图）
+Shale-oil waveform and k-f scatter plots (journal submission figures)
 ============================================
-输出 2 幅图:
-  1. 合并波形图: 8 通道相互重叠, 三个 k 值 (0.0/0.5/1.0) 分别以
-     黑/红/蓝三色绘制, 图例带矩形框, 无图题。
-     数据: data/simulation/页岩_石油_{0.0,0.5,1.0}.csv
-  2. 页岩-石油 k-f 散点图 (带线性拟合曲线, 无填充色块)
+Produces 2 figures:
+  1. Combined waveform plot: all 8 channels overlaid, three k values (0.0/0.5/1.0)
+     drawn in black/red/blue respectively, boxed legend, no title.
+     Data: data/simulation/页岩_石油_{0.0,0.5,1.0}.csv
+  2. Shale-oil k-f scatter plot (with a linear fit line, no shading)
 
-数据加载参考 seismic/seismic_class.py (seismicData.loadcsv);
-绘图风格参考 visualization/plot_noise_augmentation.py
-(Times New Roman / 刻度朝内 / 600 dpi TIF + 300 dpi PNG)。
-k-f 数据取自 k_f_correlation.py 生成的 correlation_report.csv
-(使用 min-max 归一化后的 f 值, 与主图 k_f_curves.png 一致)。
+Data loading follows seismic/seismic_class.py (seismicData.loadcsv);
+plotting style follows visualization/plot_noise_augmentation.py
+(Times New Roman / inward ticks / 600 dpi TIF + 300 dpi PNG).
+k-f data are taken from correlation_report.csv produced by k_f_correlation.py
+(using the min-max normalized f values, consistent with the main figure k_f_curves.png).
 
-输出 (保存至脚本所在目录):
+Output (saved to the script's own directory):
   - waveform_shale_oil_combined.{tif,png}
   - k_f_scatter_shale_oil.{tif,png}
 
-运行: 在项目根目录下执行 `python figures/plot_shale_oil_waveform_kf.py`
+Usage: run `python figures/plot_shale_oil_waveform_kf.py` from the project root.
 """
 
 import csv
@@ -31,15 +31,15 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-# 项目根目录加入 path, 以便导入 seismic / visualization 模块
+# Add the project root to sys.path so the seismic / visualization modules can be imported
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from seismic.seismic_class import seismicData
 from visualization.palette import SERIES_COLORS
 
-# ---------- 全局绘图配置 (期刊风格: Times New Roman / 字号统一 / 刻度朝内 / 600 dpi) ----------
-# 字号方案与 plot_pearson_heatmap.py / plot_pearson_per_rock_type.py 一致: 基准 9 / 标签 11 / 刻度 9.5
+# ---------- Global plotting configuration (journal style: Times New Roman / unified font sizes / inward ticks / 600 dpi) ----------
+# Font-size scheme matches plot_pearson_heatmap.py / plot_pearson_per_rock_type.py: base 9 / labels 11 / ticks 9.5
 plt.rcParams.update({
     'font.family': 'serif',
     'font.serif': ['Times New Roman'],
@@ -66,15 +66,15 @@ plt.rcParams.update({
     'legend.frameon': False,
 })
 
-# 三色配色: 黑 / 红 / 蓝 分别对应 k = 0.0 / 0.5 / 1.0
-# 期刊印刷安全配色: ColorBrewer 红 + Okabe-Ito 蓝 (色盲安全)
+# Three colors: black / red / blue correspond to k = 0.0 / 0.5 / 1.0
+# Print-safe journal palette: ColorBrewer red + Okabe-Ito blue (colorblind-safe)
 K_COLORS = {
-    0.0: '#000000',                     # 黑
-    0.5: '#E31A1C',                     # 红 (纯正红, ColorBrewer)
-    1.0: '#105ca4',      # 蓝 (Okabe-Ito #0072B2)
+    0.0: '#000000',                     # black
+    0.5: '#E31A1C',                     # red (pure red, ColorBrewer)
+    1.0: '#105ca4',      # blue (Okabe-Ito #0072B2)
 }
-SCATTER_COLOR = SERIES_COLORS['primary']  # 散点: 深蓝 #0072B2
-FIT_COLOR = SERIES_COLORS['emphasis']     # 拟合线: 朱红 #D55E00
+SCATTER_COLOR = SERIES_COLORS['primary']  # scatter: dark blue #0072B2
+FIT_COLOR = SERIES_COLORS['emphasis']     # fit line: vermilion #D55E00
 
 SIM_DIR = ROOT / 'data' / 'simulation'
 OUTPUT_DIR = Path(__file__).resolve().parent
@@ -83,18 +83,18 @@ REPORT_CSV = OUTPUT_DIR / 'correlation_report.csv'
 GROUP_NAME = '页岩_石油'
 GROUP_LABEL_EN = 'Shale–oil'
 
-# 待绘制波形的 k 值 (合并于同一幅图)
+# k values whose waveforms are plotted (merged into one figure)
 WAVEFORM_KS = [1.0, 0.5, 0.0]
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  数据加载
+#  Data loading
 # ══════════════════════════════════════════════════════════════════════════════
 
 def load_waveform(csv_path):
-    """用 seismicData 加载仿真波形, 返回 (time_ms, data)。
+    """Load a simulated waveform with seismicData and return (time_ms, data).
 
-    data: (n_ch, n_pts), 按全局最大绝对值归一化; time_ms: 毫秒。
+    data: (n_ch, n_pts), normalized by the global maximum absolute value; time_ms: milliseconds.
     """
     sd = seismicData(str(csv_path))
     time = np.asarray(sd.getTime(), dtype=np.float64)
@@ -105,7 +105,7 @@ def load_waveform(csv_path):
 
 
 def load_kf_from_report(csv_path, group_name):
-    """从 correlation_report.csv 读取指定组合的 k-f 数据与 Pearson 相关系数。"""
+    """Read the k-f data and Pearson correlation coefficient of the given combination from correlation_report.csv."""
     k_values = [round(0.1 * i, 1) for i in range(11)]
     with open(csv_path, encoding='utf-8-sig') as f:
         for row in csv.DictReader(f):
@@ -121,16 +121,16 @@ def load_kf_from_report(csv_path, group_name):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  绘图
+#  Plotting
 # ══════════════════════════════════════════════════════════════════════════════
 
 def plot_waveform_combined(waveforms):
-    """合并波形图: 8 通道纵向偏移叠加, 三个 k 值以黑/红/蓝绘制。
+    """Combined waveform plot: 8 channels stacked with vertical offsets, three k values drawn in black/red/blue.
 
-    waveforms: {k: (time_ms, data)}, data 已归一化; 无图题, 图例带矩形框。
+    waveforms: {k: (time_ms, data)}, data already normalized; no title, legend has a rectangular frame.
     """
     n_ch = next(iter(waveforms.values()))[1].shape[0]
-    offset = 0.1  # 通道间距（归一化后最大幅值为 1, 留足分离度）
+    offset = 0.1  # Channel spacing (normalized maximum amplitude is 1, leaving enough separation)
 
     fig, ax = plt.subplots(figsize=(5.0, 3))
     legend_handles = []
@@ -150,7 +150,7 @@ def plot_waveform_combined(waveforms):
     ax.set_xlabel('Time (ms)')
     ax.set_ylabel('Receiver channel')
 
-    # 图例: 矩形框 (frameon=True / 直角框)
+    # Legend: rectangular frame (frameon=True / square corners)
     ax.legend(legend_handles, [f'$k$ = {k:.1f}' for k in WAVEFORM_KS],
               loc='upper right', frameon=True, fancybox=False,
               edgecolor='black', framealpha=1.0, handlelength=1.6,
@@ -160,10 +160,10 @@ def plot_waveform_combined(waveforms):
 
 
 def plot_kf_scatter(kf):
-    """k-f 散点图 + 线性拟合曲线 (无填充色块)。"""
+    """k-f scatter plot + linear fit line (no shading)."""
     k_vals, f_vals = kf['k_vals'], kf['f_vals']
 
-    # 线性拟合
+    # Linear fit
     slope, intercept = np.polyfit(k_vals, f_vals, 1)
     k_line = np.linspace(-0.03, 1.03, 100)
     f_fit = slope * k_line + intercept
@@ -186,8 +186,9 @@ def plot_kf_scatter(kf):
     ax.set_ylabel('Normalized heterogeneity coefficient $f$')
     ax.set_title(GROUP_LABEL_EN)
 
-    # 统计信息与图例合并为一体, 外部带矩形框 (title 显示统计量, 条目为图例)
-    # 4 行排列: Pearson r / R^2 各占一行, 再加两个图例条目
+    # Statistics and legend are merged into one box with a rectangular frame
+    # (the title shows the statistics, the entries are the legend)
+    # 4 rows: Pearson r and R^2 one row each, plus two legend entries
     stat_text = (f'Pearson $r$ = {kf["pearson_r"]:.3f}\n'
                  f'$R^2$ = {r_squared:.3f}')
     ax.legend(loc='upper left', title=stat_text, handlelength=1.6,
@@ -200,7 +201,7 @@ def plot_kf_scatter(kf):
 
 
 def save_figure(fig, out_base):
-    """保存期刊级 TIF (600 dpi, LZW) 与预览 PNG (300 dpi)。"""
+    """Save a journal-grade TIF (600 dpi, LZW) and a preview PNG (300 dpi)."""
     tif_path = str(out_base) + '.tif'
     png_path = str(out_base) + '.png'
     fig.savefig(tif_path, dpi=600, pil_kwargs={'compression': 'tiff_lzw'})
@@ -211,11 +212,11 @@ def save_figure(fig, out_base):
 
 
 # ══════════════════════════════════════════════════════════════════════════════
-#  主流程
+#  Main pipeline
 # ══════════════════════════════════════════════════════════════════════════════
 
 def main():
-    # ---- 1. 合并波形图 (三个 k 值 黑/红/蓝 叠加) ----
+    # ---- 1. Combined waveform plot (three k values overlaid in black/red/blue) ----
     waveforms = {}
     for k in WAVEFORM_KS:
         csv_path = SIM_DIR / f'{GROUP_NAME}_{k}.csv'
@@ -232,7 +233,7 @@ def main():
         fig = plot_waveform_combined(waveforms)
         save_figure(fig, OUTPUT_DIR / 'waveform_shale_oil_combined')
 
-    # ---- 2. k-f 散点图 (带拟合曲线, 无填充) ----
+    # ---- 2. k-f scatter plot (with fit line, no shading) ----
     kf = load_kf_from_report(REPORT_CSV, GROUP_NAME)
     print(f'\nk-f 数据: {REPORT_CSV.name} [{GROUP_NAME}] | '
           f'Pearson r = {kf["pearson_r"]:.4f} (p = {kf["pearson_p"]:.2e})')

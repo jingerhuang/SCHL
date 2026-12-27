@@ -1,11 +1,11 @@
 """
-扫描所有 HPO trial 目录，找出 AUPRC_norm 最高的超参数配置。
+Scan all HPO trial directories to find the hyperparameter configuration with the highest AUPRC_norm.
 
-用法:
-    python hpo/scan_trials.py                          # 扫描默认目录
-    python hpo/scan_trials.py --dir hpo/outputs/hpo_xxx  # 指定目录
-    python hpo/scan_trials.py --top 10                  # 显示前 10 个最优
-    python hpo/scan_trials.py --save best.json          # 保存最优配置为 JSON
+Usage:
+    python hpo/scan_trials.py                          # scan the default directory
+    python hpo/scan_trials.py --dir hpo/outputs/hpo_xxx  # specify a directory
+    python hpo/scan_trials.py --top 10                  # show the top 10
+    python hpo/scan_trials.py --save best.json          # save the best config as JSON
 """
 import os
 import sys
@@ -15,12 +15,12 @@ import glob
 
 
 def scan_trials(hpo_dir):
-    """扫描所有 trial，返回 (trial_name, best_auprc_norm, best_epoch, config_path) 列表，按 AUPRC_norm 降序。"""
+    """Scan all trials; return a list of (trial_name, best_auprc_norm, best_epoch, config_path) sorted by AUPRC_norm descending."""
     results = []
     for trial_name in sorted(os.listdir(hpo_dir)):
         trial_path = os.path.join(hpo_dir, trial_name)
         if not os.path.isdir(trial_path) or not trial_name.startswith('trial_'):
-            # 也匹配 round{N}_trial_ 格式
+            # also matches the round{N}_trial_ format
             if not os.path.isdir(trial_path):
                 continue
             if 'trial_' not in trial_name:
@@ -51,7 +51,7 @@ def scan_trials(hpo_dir):
 
 
 def print_top(results, top_n=5):
-    """打印前 top_n 个最优结果。"""
+    """Print the top top_n best results."""
     if not results:
         print('\n未找到有效的 trial 数据。')
         return None
@@ -87,7 +87,7 @@ def print_top(results, top_n=5):
                 print(f"    {k:30s} = {config[k]}")
         print()
 
-    # 输出最优配置路径
+    # Output the best-config path
     best = results[0]
     best_model = os.path.join(os.path.dirname(best[3]), 'best_model.pth')
     print(f"{'='*70}")
@@ -101,7 +101,7 @@ def print_top(results, top_n=5):
 
 
 def save_best_config(results, output_path):
-    """将最优配置保存为独立的 JSON 文件。"""
+    """Save the best config as a standalone JSON file."""
     if not results:
         return
     best = results[0]
@@ -111,7 +111,7 @@ def save_best_config(results, output_path):
     except Exception:
         return
 
-    # 添加扫描信息
+    # Add scan information
     config['_scan_info'] = {
         'trial_name': best[0],
         'best_auprc_norm': best[1],
@@ -135,7 +135,7 @@ def main():
                         help='保存最优配置到指定 JSON 文件')
     args = parser.parse_args()
 
-    # 自动查找最新的 HPO 目录
+    # Auto-find the latest HPO directory
     if args.dir is None:
         outputs_dir = os.path.join(os.path.dirname(__file__), 'outputs')
         if os.path.isdir(outputs_dir):

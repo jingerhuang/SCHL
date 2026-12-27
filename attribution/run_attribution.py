@@ -1,30 +1,37 @@
 """
-输入信号信息权重热点图分析 — 基于 pgsn 训练好的权重
+Input-signal information weight heatmap analysis — based on the trained pgsn weights
 ====================================================
 
-目的: 解析 PhysicsGuidedSiameseNet 的非均匀性评价值
-      R = f_post / f_pre  (log_R = log_f_post − log_f_pre)
-      究竟由输入信号的哪部分信息驱动。
+Goal: determine which part of the input signal actually drives the
+      heterogeneity score of PhysicsGuidedSiameseNet,
+      R = f_post / f_pre  (log_R = log_f_post − log_f_pre).
 
-归因方法:
-  1. Integrated Gradients (IG) — 以零信号为基线, 在归一化后的 16ch×400
-     输入上积分梯度, 满足完备性公理 (归因总和 = 输出变化量)。
-  2. Gradient × Input 显著图   — 单步快速归因, 作为 IG 的交叉验证。
-  3. 物理特征通道归因           — 对提取器输出的 56ch 物理特征求梯度,
-     按 7 类物理信息聚合: 原始波形 / 滑动RMS / Hilbert包络 / 包络斜率 /
-     瞬时频率 / 对数包络 / 包络平方。
-  4. 滑窗遮挡 (Occlusion)       — 逐时间窗置零, 以输出变化量衡量时间重要性,
-     不依赖梯度的行为级验证。
+Attribution methods:
+  1. Integrated Gradients (IG) — using the zero signal as baseline, integrate
+     gradients over the normalized 16ch×400 input; satisfies the completeness
+     axiom (sum of attributions = change in output).
+  2. Gradient × Input saliency — single-step fast attribution, used as a
+     cross-check of IG.
+  3. Physical feature-channel attribution — take gradients with respect to the
+     56ch physical features output by the extractor and aggregate them into 7
+     physical information groups: raw waveform / moving RMS / Hilbert envelope /
+     envelope slope / instantaneous frequency / log envelope / squared envelope.
+  4. Sliding-window occlusion — zero out one time window at a time and measure
+     temporal importance by the resulting output change; a gradient-free
+     behavioral validation.
 
-注: 模型内部对 pre/post 各做 abs-max 归一化 (尺度不变), 直接对原始输入求
-    梯度会因欧拉齐次定理导致 Grad×Input≈0。故所有归因均在"归一化后信号"
-    上计算 —— 即网络真正"看到"的波形, 物理可解释性不变。
+Note: inside the model, pre/post are each abs-max normalized (scale invariant),
+     so taking gradients directly on the raw input gives Grad×Input≈0 by Euler's
+     homogeneous function theorem. All attributions are therefore computed on the
+     "normalized signal" — the waveform the network actually "sees" — with no
+     change in physical interpretability.
 
-输出: attribution/outputs/ 下的热点图 (TIFF, 300 dpi, LZW 压缩)
-      与控制台统计摘要。图片用于期刊出版: Times New Roman 字体,
-      字号/线宽与图幅尺寸匹配, 不含图题。
+Output: heatmaps under attribution/outputs/ (TIFF, 300 dpi, LZW compression)
+        plus a console statistics summary. Figures are for journal publication:
+        Times New Roman font, font sizes/line widths matched to the figure size,
+        no titles.
 
-用法 (conda 环境 FDEM312):
+Usage (conda env FDEM312):
     conda run -n FDEM312 python attribution/run_attribution.py
     conda run -n FDEM312 python attribution/run_attribution.py --n_samples 1024
 """
@@ -38,22 +45,23 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
-# 项目根目录加入 path, 以便导入 pgsn 模块
+# Add the project root to sys.path so the pgsn module can be imported
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from pgsn.model import PhysicsGuidedSiameseNet
 from pgsn.compat import load_checkpoint
 
-# ---------- 全局绘图配置 (Petroleum Science 期刊风格) ----------
-# 字号/线宽全局统一: 所有绘图函数不再单独覆盖, 一律继承以下配置,
-# 并与 7.0in 宽的期刊单栏/双栏图尺寸相适应。
+# ---------- Global plotting configuration (Petroleum Science journal style) ----------
+# Font sizes / line widths are unified globally: no plotting function overrides
+# them individually, all inherit the settings below, which suit 7.0 in wide
+# journal single-/double-column figures.
 plt.rcParams.update({
-    # 字体: 全局 Times New Roman (数学符号用 STIX, 与 TNR 风格一致)
+    # Font: Times New Roman throughout (STIX for math, consistent with TNR style)
     'font.family': 'serif',
     'font.serif': ['Times New Roman', 'DejaVu Serif'],
     'mathtext.fontset': 'stix',
-    # 字号统一: 正文9 / 轴标签10 / 刻度8.5 / 面板标号11
+    # Unified font sizes: body 9 / axis labels 10 / ticks 8.5 / panel labels 11
     'font.size': 9,
     'axes.labelsize': 10,
     'axes.titlesize': 10,
@@ -63,7 +71,7 @@ plt.rcParams.update({
     'legend.frameon': True,
     'legend.edgecolor': 'black',
     'legend.framealpha': 1.0,
-    # 刻度样式统一
+    # Unified tick style
     'xtick.direction': 'in',
     'ytick.direction': 'in',
     'xtick.major.size': 4,
@@ -74,7 +82,7 @@ plt.rcParams.update({
     'ytick.minor.visible': True,
     'xtick.minor.width': 0.8,
     'ytick.minor.width': 0.8,
-    # 线宽统一: 轴线/曲线/图例线均为 0.8 pt
+    # Unified line widths: axes/curves/legend lines all 0.8 pt
     'axes.linewidth': 0.8,
     'lines.linewidth': 0.8,
     'figure.dpi': 300,
@@ -84,13 +92,13 @@ plt.rcParams.update({
     'axes.unicode_minus': False,
 })
 
-# 面板标号 (a)(b)(c) 的统一样式
+# Unified style for panel labels (a)(b)(c)
 PANEL_LABEL_KW = dict(fontsize=11, fontweight='bold')
 
-# 期刊 TIFF 保存参数: 300 dpi + LZW 无损压缩 (文件小, 期刊普遍接受)
+# Journal TIFF save options: 300 dpi + LZW lossless compression (small files, widely accepted by journals)
 TIFF_SAVE_KW = dict(dpi=300, pil_kwargs={'compression': 'tiff_lzw'})
 
-# 物理特征提取器输出 56ch 的分组 (每组 8ch, 对应 8 个接收器)
+# Grouping of the 56ch output of the physical feature extractor (8ch per group, one per receiver)
 FEATURE_TYPES = [
     '原始波形', '滑动RMS', 'Hilbert包络', '包络斜率',
     '瞬时频率', '对数包络', '包络平方',
@@ -98,11 +106,11 @@ FEATURE_TYPES = [
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  模型与数据加载
+#  Model and data loading
 # ═══════════════════════════════════════════════════════════════════
 
 def load_model(ckpt_path: str, device: torch.device):
-    """直接从训练好的 checkpoint 构建模型并加载权重。"""
+    """Build the model directly from a trained checkpoint and load its weights."""
     ckpt = load_checkpoint(ckpt_path, device=device)
     cfg = ckpt['config']
     num_domains = cfg.num_domains if cfg.use_domain_adversarial else 0
@@ -130,7 +138,7 @@ def load_model(ckpt_path: str, device: torch.device):
 
 
 def _load_npy(path: str):
-    """加载单个 .npy → (pre(N,8,400), post(N,8,400), labels(N,) or None)。"""
+    """Load a single .npy → (pre(N,8,400), post(N,8,400), labels(N,) or None)."""
     data = np.load(path, allow_pickle=True)
     if data.dtype == object:
         pre = np.stack([np.asarray(it[0], np.float32) for it in data])
@@ -146,12 +154,13 @@ def _load_npy(path: str):
 
 def load_samples(data_dir: str, n_samples: int, seed: int = 42):
     """
-    从目录(递归)加载样本, 有标签时按正负样本分层采样 (各占一半), 否则随机采样。
+    Load samples recursively from a directory; when labels are available, sample
+    stratified by positive/negative (half each), otherwise sample randomly.
 
     Returns:
         x: (N, 16, 400) float32 numpy, concat[pre, post]
         labels: (N,) or None
-        sources: list[str] 每样本来源文件名
+        sources: list[str] source file name of each sample
     """
     import glob
     rng = np.random.default_rng(seed)
@@ -199,11 +208,11 @@ def load_samples(data_dir: str, n_samples: int, seed: int = 42):
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  前向封装 — 在"归一化后信号"上计算 log_R
+#  Forward wrapper — compute log_R on the "normalized signal"
 # ═══════════════════════════════════════════════════════════════════
 
 def normalize_like_model(x: torch.Tensor) -> torch.Tensor:
-    """复现模型内部的 pre/post abs-max 归一化。x: (B, 16, 400)。"""
+    """Reproduce the model's internal pre/post abs-max normalization. x: (B, 16, 400)."""
     pre, post = x[:, :8], x[:, 8:]
     pre = pre / (pre.abs().amax(dim=1, keepdim=True) + 1e-8)
     post = post / (post.abs().amax(dim=1, keepdim=True) + 1e-8)
@@ -211,20 +220,20 @@ def normalize_like_model(x: torch.Tensor) -> torch.Tensor:
 
 
 def forward_log_R(model, x_norm: torch.Tensor) -> torch.Tensor:
-    """x_norm: (B,16,400) 已归一化 → log_R (B,)。"""
+    """x_norm: (B,16,400) already normalized → log_R (B,)."""
     log_f_post = model.sharedEncoder(x_norm[:, 8:])    # (B, 1)
     log_f_pre = model.sharedEncoder(x_norm[:, :8])     # (B, 1)
     return (log_f_post - log_f_pre).squeeze(-1)        # (B,)
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  归因算法
+#  Attribution algorithms
 # ═══════════════════════════════════════════════════════════════════
 
 def integrated_gradients(model, x_norm: torch.Tensor, steps: int = 50,
                          chunk: int = 64) -> np.ndarray:
     """
-    Integrated Gradients (零基线, 中点积分)。
+    Integrated Gradients (zero baseline, midpoint integration).
 
     Returns: signed attribution (N, 16, 400) numpy
     """
@@ -248,7 +257,7 @@ def integrated_gradients(model, x_norm: torch.Tensor, steps: int = 50,
 
 
 def gradient_x_input(model, x_norm: torch.Tensor, chunk: int = 128) -> np.ndarray:
-    """单步 Gradient×Input 显著图 (signed), (N, 16, 400)。"""
+    """Single-step Gradient×Input saliency map (signed), (N, 16, 400)."""
     model.eval()
     N = x_norm.shape[0]
     attr = torch.zeros_like(x_norm)
@@ -262,11 +271,12 @@ def gradient_x_input(model, x_norm: torch.Tensor, chunk: int = 128) -> np.ndarra
 
 def feature_type_attribution(model, x_norm: torch.Tensor, chunk: int = 128):
     """
-    对提取器输出 56ch 物理特征求 Gradient×Feature 归因, 按 7 类聚合。
+    Compute Gradient×Feature attribution on the 56ch physical features output by the
+    extractor and aggregate them into 7 classes.
 
     Returns:
-        type_time: (7, 400)  每类物理特征的平均 |归因| (按样本平均)
-        type_total: (7,)     每类物理特征的总重要性
+        type_time: (7, 400)  mean |attribution| per physical feature class (averaged over samples)
+        type_total: (7,)     total importance per physical feature class
     """
     model.eval()
     captured = {}
@@ -288,7 +298,7 @@ def feature_type_attribution(model, x_norm: torch.Tensor, chunk: int = 128):
             g = feat.grad.detach()           # (B, 56, 400)
             attr56 = (g * feat.detach()).abs()        # |grad × feat|
             B = attr56.shape[0]
-            # 按 7 类聚合: 每类 8ch 求和 → (B, 7, 400)
+            # Aggregate into 7 classes: sum the 8ch of each class → (B, 7, 400)
             grouped = attr56.view(B, 7, 8, 400).sum(dim=2)
             batch_mean = grouped.mean(dim=0).cpu().numpy()  # (7, 400)
             acc += batch_mean * B
@@ -303,12 +313,13 @@ def feature_type_attribution(model, x_norm: torch.Tensor, chunk: int = 128):
 def occlusion_importance(model, x_norm: torch.Tensor, window: int = 20,
                          stride: int = 10, chunk: int = 256):
     """
-    滑窗遮挡: 将某时间窗内的信号置零, 以 |Δlog_R| 衡量该窗的重要性。
-    分别对 pre / post 做遮挡。
+    Sliding-window occlusion: zero out the signal within one time window and use
+    |Δlog_R| to measure that window's importance. Pre and post are occluded
+    separately.
 
     Returns:
-        centers: (W,) 窗中心时间索引
-        imp_pre, imp_post: (W,) 平均重要性
+        centers: (W,) window-center time indices
+        imp_pre, imp_post: (W,) mean importance
     """
     model.eval()
     L = x_norm.shape[-1]
@@ -330,7 +341,7 @@ def occlusion_importance(model, x_norm: torch.Tensor, window: int = 20,
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  可视化 — Petroleum Science 期刊风格 (三面板合并图)
+#  Visualization — Petroleum Science journal style (three-panel combined figure)
 # ═══════════════════════════════════════════════════════════════════
 
 def _time_axis(cfg):
@@ -517,8 +528,9 @@ def plot_occlusion_figure(centers, imp_pre, imp_post, cfg, save_path):
     """Generate occlusion importance figure (gradient-free cross-validation).
 
     Since pre/post share the same encoder, importance is averaged into a
-    single curve to avoid implying two separate networks. 单面板图:
-    不绘制参考波形/首波参考线, x 轴严格贴合曲线数据范围, 两端不留空白。
+    single curve to avoid implying two separate networks. Single-panel figure:
+    no reference waveform or first-arrival line is drawn, and the x-axis fits the
+    curve data range exactly with no margins at either end.
 
     Parameters
     ----------
@@ -537,7 +549,7 @@ def plot_occlusion_figure(centers, imp_pre, imp_post, cfg, save_path):
     ax.fill_between(t_centers, imp_norm, alpha=0.3, color='steelblue')
     ax.plot(t_centers, imp_norm, color='steelblue',
             label='Occlusion importance')
-    # x 轴顶满数据范围, 两端不留空白 (关闭自动留边)
+    # x-axis fills the data range exactly with no margins at either end (automatic padding off)
     ax.set_xlim(t_centers[0], t_centers[-1])
     ax.set_ylim(0, 1.08)
     ax.set_xlabel('Time (ms)')
@@ -595,26 +607,28 @@ def plot_waveform_only(attr_abs_mean, cfg, save_path, wave_pre_mean=None,
 
 def plot_waveform_array(wave_pre, wave_post, cfg, save_path,
                         have_amp=True):
-    """绘制波形阵列图 (参考 seismic/seismic_class.py 中的 show 方法).
+    """Draw a waveform array plot (cf. the show method in seismic/seismic_class.py).
 
-    以时间为横轴, 各道竖向偏移排列, 可选 Hilbert 包络 ± 叠加.
-    左右两栏分别展示压裂前/后波形, 以面板标号 (a)/(b) 区分, 不设图题.
-    图幅 7.0 in 宽 (期刊双栏), 字号/线宽继承全局配置与之匹配.
+    Time is the horizontal axis and traces are stacked with vertical offsets; an
+    optional ± Hilbert amplitude envelope can be overlaid. The left and right
+    panels show the pre- and post-fracturing waveforms, distinguished by panel
+    labels (a)/(b), with no title. The figure is 7.0 in wide (journal double
+    column), and font sizes/line widths inherit the global settings to match.
 
     Parameters
     ----------
-    wave_pre : ndarray (N_ch, N_t) — 压裂前波形
-    wave_post : ndarray (N_ch, N_t) — 压裂后波形
+    wave_pre : ndarray (N_ch, N_t) — pre-fracturing waveform
+    wave_post : ndarray (N_ch, N_t) — post-fracturing waveform
     cfg : config object with .dt
     save_path : str
-    have_amp : bool — 是否绘制 Hilbert 振幅包络 (±)
+    have_amp : bool — whether to draw the Hilbert amplitude envelope (±)
     """
     from scipy.signal import hilbert
 
     t = _time_axis(cfg)
     n_ch = wave_pre.shape[0]
 
-    # 计算竖向偏移间距 (参考 seismic_class.show: max_len * 2.5)
+    # Compute the vertical offset spacing (cf. seismic_class.show: max_len * 2.5)
     max_val = max(np.abs(wave_pre).max(), np.abs(wave_post).max())
     spacing = max_val * 2.5
 
@@ -640,7 +654,7 @@ def plot_waveform_array(wave_pre, wave_post, cfg, save_path,
             ax_post.plot(t, amp_env + offset, '-', color='gray', alpha=0.5)
             ax_post.plot(t, -amp_env + offset, '-', color='gray', alpha=0.5)
 
-    # 标注 (字号/线宽均继承全局 rcParams); 不设图题, 用 (a)/(b) 面板标号
+    # Annotations (font sizes/line widths inherit the global rcParams); no title, panel labels (a)/(b) are used
     ax_pre.text(0.02, 1.03, '(a)', transform=ax_pre.transAxes,
                 va='bottom', **PANEL_LABEL_KW)
     ax_post.text(0.02, 1.03, '(b)', transform=ax_post.transAxes,
@@ -660,7 +674,7 @@ def plot_waveform_array(wave_pre, wave_post, cfg, save_path,
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  主流程
+#  Main pipeline
 # ═══════════════════════════════════════════════════════════════════
 
 def main():
@@ -689,14 +703,14 @@ def main():
 
     os.makedirs(args.output_dir, exist_ok=True)
 
-    # ---- 1. 加载模型 ----
+    # ---- 1. Load the model ----
     model, cfg = load_model(args.ckpt, device)
 
-    # ---- 1b. 加载数据: 优先使用 sim_wave 文件, 否则从 data_dir 采样 ----
+    # ---- 1b. Load data: prefer the sim_wave file, otherwise sample from data_dir ----
     if args.sim_wave and os.path.isfile(args.sim_wave):
         print(f'[Data] 使用指定文件: {os.path.basename(args.sim_wave)}')
         pre, post, labels = _load_npy(args.sim_wave)
-        # 分层采样 n_samples 条
+        # Stratified sampling of n_samples entries
         rng = np.random.default_rng(args.seed)
         n_total = len(pre)
         if args.n_samples >= n_total:
@@ -718,37 +732,37 @@ def main():
     else:
         x_np, labels, sources = load_samples(args.data_dir, args.n_samples, args.seed)
 
-    # ---- 2. 归一化 (复现模型内部预处理) ----
+    # ---- 2. Normalization (reproducing the model's internal preprocessing) ----
     x_raw = torch.from_numpy(x_np).float().to(device)
     x_norm = normalize_like_model(x_raw)
 
-    # ---- 3. Integrated Gradients 归因 ----
+    # ---- 3. Integrated Gradients attribution ----
     print('\n[Step] 计算 Integrated Gradients 归因 ...')
     ig = integrated_gradients(model, x_norm, steps=args.ig_steps)
     ig_abs_mean = np.abs(ig).mean(axis=0)  # (16, 400)
 
-    # ---- 4. 绘图 ----
+    # ---- 4. Plotting ----
     print('\n[Step] 生成热点图 ...')
     od = args.output_dir
 
-    # 随机抽取一条样本用于波形叠加图 (与IG对应)
+    # Randomly pick one sample for the waveform overlay figure (matching the IG)
     rng2 = np.random.default_rng(args.seed + 1)
     single_idx = rng2.integers(0, len(x_np))
-    wave_single = x_np[single_idx, :8, :]  # (8, 400) 单条 pre 波形
-    ig_single = np.abs(ig[single_idx])     # (16, 400) 该样本的 IG
+    wave_single = x_np[single_idx, :8, :]  # (8, 400) single pre waveform
+    ig_single = np.abs(ig[single_idx])     # (16, 400) IG of that sample
     print(f'  波形叠加图使用样本 idx={single_idx}')
 
-    # 波形+归因叠加图: 单条波形 + 该条对应的 IG
+    # Waveform + attribution overlay: single waveform + its corresponding IG
     plot_waveform_only(ig_single, cfg,
                        os.path.join(od, 'fig_attribution_combined.tif'),
                        wave_pre_mean=wave_single)
 
-    # 同时保留单张热点图 (便于单独引用)
-    # 单独热点图 (统计平均 IG)
+    # Also keep a standalone heatmap (for separate citation)
+    # Standalone heatmap (statistically averaged IG)
     from scipy.ndimage import gaussian_filter
     from mpl_toolkits.axes_grid1 import make_axes_locatable
     t = _time_axis(cfg)
-    wave_stat_mean = x_np[:, :8, :].mean(axis=0)  # 统计平均波形 (用于首波检测)
+    wave_stat_mean = x_np[:, :8, :].mean(axis=0)  # Statistically averaged waveform (used for first-arrival detection)
     merged = (ig_abs_mean[:8] + ig_abs_mean[8:]) / 2.0
     smoothed = gaussian_filter(merged, sigma=(0.5, 2.5))
     attr_norm = _normalize_contrast(smoothed, p_lo=2.0, p_hi=95.0, gamma=0.5)
@@ -770,7 +784,7 @@ def main():
     plt.close(fig_h)
     print(f'  [Saved] {os.path.join(od, "fig_input_heatmap.tif")}')
 
-    # ---- 4b. Occlusion 遮罩分析 (梯度无关交叉验证) ----
+    # ---- 4b. Occlusion analysis (gradient-free cross-validation) ----
     print('\n[Step] 计算 Occlusion 遮罩重要性 ...')
     occ_centers, occ_imp_pre, occ_imp_post = occlusion_importance(
         model, x_norm, window=20, stride=10)
@@ -778,20 +792,20 @@ def main():
     plot_occlusion_figure(occ_centers, occ_imp_pre, occ_imp_post, cfg,
                           os.path.join(od, 'fig_occlusion_importance.tif'))
 
-    # ---- 4c. 波形阵列图 (参考 seismic_class.show 竖向偏移排列) ----
-    wave_stat_mean_post = x_np[:, 8:, :].mean(axis=0)  # (8, 400) 统计平均 post
+    # ---- 4c. Waveform array figure (vertical offset stacking as in seismic_class.show) ----
+    wave_stat_mean_post = x_np[:, 8:, :].mean(axis=0)  # (8, 400) statistically averaged post
     plot_waveform_array(wave_stat_mean, wave_stat_mean_post, cfg,
                         os.path.join(od, 'fig_waveform_array.tif'),
                         have_amp=True)
 
-    # ---- 5. 保存数值结果 ----
+    # ---- 5. Save numerical results ----
     np.savez(os.path.join(od, 'attribution_data.npz'),
              ig_abs_mean=ig_abs_mean,
              occ_centers=occ_centers,
              occ_imp_pre=occ_imp_pre,
              occ_imp_post=occ_imp_post)
 
-    # ---- 6. 简要统计 ----
+    # ---- 6. Brief statistics ----
     pre_tot = ig_abs_mean[:8].sum()
     post_tot = ig_abs_mean[8:].sum()
     tot = pre_tot + post_tot

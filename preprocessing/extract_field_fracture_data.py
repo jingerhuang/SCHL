@@ -1,13 +1,13 @@
 """
-现场压裂数据提取脚本
-用于从 data/field 目录下的原始现场数据中提取并标准化压裂段数据。
+Field fracture data extraction script
+Extracts and standardizes fracture segment data from raw field data under data/field.
 
-功能：
-1. 读取指定文件夹下的压前和压后 CSV 文件对。
-2. 根据配置的压裂段列表，提取位于压裂段内部或羽化区域的数据样本。
-3. 对齐压前和压后数据的深度范围。
-4. 将提取的数据重塑为标准格式 (8*400)。
-5. 支持大文件自动切分（单文件不超过 4GB）。
+Features:
+1. Read pre-fracturing and post-fracturing CSV file pairs in the given folder.
+2. Extract samples inside or near the configured fracture segments.
+3. Align the depth ranges of pre-fracturing and post-fracturing data.
+4. Reshape extracted data into the standard format (8*400).
+5. Automatically split large outputs (each file no larger than 4GB).
 """
 
 import os
@@ -20,10 +20,10 @@ import pandas as pd
 from typing import List, Tuple, Dict, Optional
 from scipy.interpolate import interp1d
 
-# 确保可以导入 core 模块
+# Make sure the core module can be imported
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# 配置日志
+# Configure logging
 os.makedirs('logs', exist_ok=True)
 logging.basicConfig(
     level=logging.INFO,
@@ -35,15 +35,15 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# 标准格式参数
+# Standard format parameters
 TARGET_POINTS = 400
 TARGET_DT = 0.00036
 NUM_CHANNELS = 8
-MAX_FILE_SIZE_GB = 4  # 单个文件最大 4GB
+MAX_FILE_SIZE_GB = 4  # Maximum 4GB per file
 
 
 class FieldDataExtractor:
-    """现场数据提取器"""
+    """Field data extractor"""
     
     def __init__(self, 
                  input_configs: List[Dict],
@@ -53,17 +53,17 @@ class FieldDataExtractor:
                  data_cut_num: int = TARGET_POINTS,
                  num_channels: int = NUM_CHANNELS):
         """
-        初始化提取器
+        Initialize the extractor
         
         Args:
-            input_configs: 输入配置列表，每个元素包含:
-                - folder_path: 文件夹路径
-                - fracture_segments: 压裂段列表 [(start_depth, end_depth), ...]
-            output_dir: 输出目录
-            step_size: 采样步长
-            dt: 采样时间间隔
-            data_cut_num: 每个周期的采样点数
-            num_channels: 通道数
+            input_configs: list of input configs; each element contains:
+                - folder_path: folder path
+                - fracture_segments: list of fracture segments [(start_depth, end_depth), ...]
+            output_dir: output directory
+            step_size: sampling step
+            dt: sampling time interval
+            data_cut_num: number of sampling points per period
+            num_channels: number of channels
         """
         self.input_configs = input_configs
         self.output_dir = output_dir
@@ -72,33 +72,33 @@ class FieldDataExtractor:
         self.data_cut_num = data_cut_num
         self.num_channels = num_channels
         
-        # 存储所有提取的数据
+        # Store all extracted data
         self.all_pre_data = []
         self.all_post_data = []
-        self.all_depths = []  # 新增：存储每个样本的深度值
-        self.all_filenames = []  # 新增：存储每个样本的来源文件名
+        self.all_depths = []  # Added: store the depth of each sample
+        self.all_filenames = []  # Added: store the source file name of each sample
         
     def _load_csv_data(self, csv_path: str) -> Tuple[np.ndarray, np.ndarray]:
         """
-        加载 CSV 文件并重组为地震数据格式
+        Load a CSV file and reshape it into seismic data format
         
         Args:
-            csv_path: CSV 文件路径
+            csv_path: path to the CSV file
             
         Returns:
-            depths: 深度数组 (N,)
-            data_matrix: 数据矩阵 (N, num_channels, data_cut_num)
+            depths: depth array (N,)
+            data_matrix: data matrix (N, num_channels, data_cut_num)
         """
         logger.info(f"正在加载 CSV 文件: {csv_path}")
         df = pd.read_csv(csv_path, header=None)
         
-        # 提取深度列
+        # Extract the depth column
         depths = df.iloc[:, 0].values.astype(np.float32)
         
-        # 提取波形数据
+        # Extract waveform data
         waveform_data = df.iloc[:, 1:].values.astype(np.float32)
         
-        # 重组数据: (N, num_channels * data_cut_num) -> (N, num_channels, data_cut_num)
+        # Reshape data: (N, num_channels * data_cut_num) -> (N, num_channels, data_cut_num)
         num_samples = waveform_data.shape[0]
         expected_cols = self.num_channels * self.data_cut_num
         
@@ -118,15 +118,15 @@ class FieldDataExtractor:
                                    pre_depths: np.ndarray, 
                                    post_depths: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         """
-        计算压前和压后数据的共有深度区间
+        Compute the common depth range of pre- and post-fracturing data
         
         Args:
-            pre_depths: 压前深度数组
-            post_depths: 压后深度数组
+            pre_depths: pre-fracturing depth array
+            post_depths: post-fracturing depth array
             
         Returns:
-            common_mask_pre: 压前数据的共有深度掩码
-            common_mask_post: 压后数据的共有深度掩码
+            common_mask_pre: common-depth mask for pre-fracturing data
+            common_mask_post: common-depth mask for post-fracturing data
         """
         min_depth = max(pre_depths.min(), post_depths.min())
         max_depth = min(pre_depths.max(), post_depths.max())
@@ -142,21 +142,21 @@ class FieldDataExtractor:
     def _is_in_fracture_segment(self, depth: float, 
                                fracture_segments: List[Tuple[float, float]]) -> bool:
         """
-        判断深度是否在压裂段内部
+        Check whether a depth lies inside a fracture segment
         
         Args:
-            depth: 当前深度值
-            fracture_segments: 压裂段列表
+            depth: current depth value
+            fracture_segments: list of fracture segments
             
         Returns:
-            bool: 是否在压裂段内部
+            bool: whether it is inside a fracture segment
         """
         for seg_start, seg_end in fracture_segments:
-            # 确保seg_start < seg_end
+            # Ensure seg_start < seg_end
             if seg_start > seg_end:
                 seg_start, seg_end = seg_end, seg_start
             
-            # 判断深度是否在压裂段内
+            # Check whether the depth is inside the fracture segment
             if depth >= seg_start and depth <= seg_end:
                 return True
         
@@ -164,13 +164,13 @@ class FieldDataExtractor:
     
     def _match_csv_pairs(self, folder_path: str) -> List[Tuple[str, str]]:
         """
-        匹配压前和压后 CSV 文件对
+        Match pre- and post-fracturing CSV file pairs
         
         Args:
-            folder_path: 文件夹路径
+            folder_path: folder path
             
         Returns:
-            文件对列表 [(pre_csv_path, post_csv_path), ...]
+            List of file pairs [(pre_csv_path, post_csv_path), ...]
         """
         files = os.listdir(folder_path)
         pre_files = [f for f in files if f.startswith('压前_') and f.endswith('.csv')]
@@ -178,7 +178,7 @@ class FieldDataExtractor:
         
         pairs = []
         for pre_file in pre_files:
-            # 提取后缀，例如 "压前_SEG001.csv" -> "SEG001"
+            # Extract the suffix, e.g. "压前_SEG001.csv" -> "SEG001"
             match = re.match(r'压前_(.+)\.csv', pre_file)
             if match:
                 suffix = match.group(1)
@@ -199,34 +199,34 @@ class FieldDataExtractor:
                           post_csv_path: str,
                           fracture_segments: List[Tuple[float, float]]) -> Tuple[np.ndarray, np.ndarray, np.ndarray, List[str]]:
         """
-        从一对文件中提取压裂段数据
+        Extract fracture segment data from a pair of files
         
         Args:
-            pre_csv_path: 压前 CSV 文件路径
-            post_csv_path: 压后 CSV 文件路径
-            fracture_segments: 压裂段列表
+            pre_csv_path: path to the pre-fracturing CSV file
+            post_csv_path: path to the post-fracturing CSV file
+            fracture_segments: list of fracture segments
             
         Returns:
-            pre_data: 压前数据 (N, num_channels, data_cut_num)
-            post_data: 压后数据 (N, num_channels, data_cut_num)
-            depths: 深度数组 (N,)
-            filenames: 来源文件名列表 (N,)
+            pre_data: pre-fracturing data (N, num_channels, data_cut_num)
+            post_data: post-fracturing data (N, num_channels, data_cut_num)
+            depths: depth array (N,)
+            filenames: list of source file names (N,)
         """
         logger.info(f"\n处理文件对:")
         logger.info(f"  压前: {os.path.basename(pre_csv_path)}")
         logger.info(f"  压后: {os.path.basename(post_csv_path)}")
         
-        # 提取文件名（不含路径和扩展名）用于标识来源
+        # Extract the file name (without path and extension) to identify the source
         source_filename = os.path.splitext(os.path.basename(pre_csv_path))[0]
         
-        # 加载数据
+        # Load data
         pre_depths, pre_data = self._load_csv_data(pre_csv_path)
         post_depths, post_data = self._load_csv_data(post_csv_path)
         
-        # 计算共有深度范围
+        # Compute the common depth range
         common_mask_pre, common_mask_post = self._compute_common_depth_range(pre_depths, post_depths)
         
-        # 提取共有深度的数据
+        # Extract data at common depths
         pre_depths_common = pre_depths[common_mask_pre]
         pre_data_common = pre_data[common_mask_pre]
         post_depths_common = post_depths[common_mask_post]
@@ -235,21 +235,21 @@ class FieldDataExtractor:
         logger.info(f"共有深度范围: [{pre_depths_common.min():.3f}, {pre_depths_common.max():.3f}]")
         logger.info(f"共有深度点数: {len(pre_depths_common)}")
         
-        # 对齐深度点（取较小长度）
+        # Align depth points (use the smaller length)
         min_len = min(len(pre_depths_common), len(post_depths_common))
         pre_depths_aligned = pre_depths_common[:min_len]
         pre_data_aligned = pre_data_common[:min_len]
         post_depths_aligned = post_depths_common[:min_len]
         post_data_aligned = post_data_common[:min_len]
         
-        # 按步长采样
+        # Sample by step size
         if self.step_size > 1:
             pre_depths_aligned = pre_depths_aligned[::self.step_size]
             pre_data_aligned = pre_data_aligned[::self.step_size]
             post_depths_aligned = post_depths_aligned[::self.step_size]
             post_data_aligned = post_data_aligned[::self.step_size]
         
-        # 筛选压裂段内部的数据点
+        # Filter data points inside the fracture segments
         fracture_mask = np.array([
             self._is_in_fracture_segment(depth, fracture_segments)
             for depth in pre_depths_aligned
@@ -259,7 +259,7 @@ class FieldDataExtractor:
         post_data_extracted = post_data_aligned[fracture_mask]
         depths_extracted = pre_depths_aligned[fracture_mask]
         
-        # 生成对应的文件名列表
+        # Build the corresponding list of file names
         num_extracted = len(pre_data_extracted)
         filenames_extracted = [source_filename] * num_extracted
         
@@ -268,7 +268,7 @@ class FieldDataExtractor:
         return pre_data_extracted, post_data_extracted, depths_extracted, filenames_extracted
     
     def extract_all(self):
-        """提取所有配置的数据"""
+        """Extract data for all configurations"""
         logger.info("="*60)
         logger.info("开始提取现场压裂数据")
         logger.info("="*60)
@@ -286,14 +286,14 @@ class FieldDataExtractor:
                 logger.error(f"文件夹不存在: {folder_path}")
                 continue
             
-            # 匹配文件对
+            # Match file pairs
             file_pairs = self._match_csv_pairs(folder_path)
             
             if not file_pairs:
                 logger.warning(f"跳过文件夹 {folder_path}，未找到文件对")
                 continue
             
-            # 处理每个文件对
+            # Process each file pair
             for pair_idx, (pre_path, post_path) in enumerate(file_pairs, 1):
                 logger.info(f"\n  [{pair_idx}/{len(file_pairs)}] 处理文件对")
                 
@@ -328,21 +328,21 @@ class FieldDataExtractor:
     
     def save_to_npz(self, output_base_name: str = 'field_fracture_data'):
         """
-        保存数据为 NPZ 格式，支持自动切分
+        Save data as NPZ format with automatic splitting
         
         Args:
-            output_base_name: 输出文件基础名称
+            output_base_name: base name of the output files
         """
         if not self.all_pre_data:
             logger.error("没有数据可保存")
             return
         
-        # 合并所有数据
+        # Merge all data
         logger.info("\n合并所有提取的数据...")
         all_pre_data = np.concatenate(self.all_pre_data, axis=0).astype(np.float32)
         all_post_data = np.concatenate(self.all_post_data, axis=0).astype(np.float32)
         all_depths = np.concatenate(self.all_depths, axis=0).astype(np.float32)
-        all_filenames = np.array(self.all_filenames)  # 转换为 numpy 数组以便保存
+        all_filenames = np.array(self.all_filenames)  # Convert to a numpy array for saving
         
         logger.info(f"合并后数据形状:")
         logger.info(f"  pre_data: {all_pre_data.shape}")
@@ -350,11 +350,11 @@ class FieldDataExtractor:
         logger.info(f"  depths: {all_depths.shape}")
         logger.info(f"  filenames: {len(all_filenames)}")
         
-        # 创建输出目录
+        # Create the output directory
         os.makedirs(self.output_dir, exist_ok=True)
         
-        # 计算单个样本的大小（字节）
-        sample_size = (self.num_channels * self.data_cut_num * 4 * 2)  # float32 = 4 bytes, 2个数据集
+        # Compute the size of a single sample (bytes)
+        sample_size = (self.num_channels * self.data_cut_num * 4 * 2)  # float32 = 4 bytes, 2 datasets
         max_samples_per_file = int((MAX_FILE_SIZE_GB * 1024**3) / sample_size)
         
         logger.info(f"\n文件大小限制: {MAX_FILE_SIZE_GB} GB")
@@ -364,7 +364,7 @@ class FieldDataExtractor:
         total_samples = len(all_pre_data)
         
         if total_samples <= max_samples_per_file:
-            # 不需要切分
+            # No splitting needed
             output_path = os.path.join(self.output_dir, f'{output_base_name}.npz')
             logger.info(f"\n保存数据到: {output_path}")
             
@@ -377,7 +377,7 @@ class FieldDataExtractor:
             file_size_mb = os.path.getsize(output_path) / (1024**2)
             logger.info(f"✓ 保存完成！文件大小: {file_size_mb:.2f} MB")
         else:
-            # 需要切分
+            # Splitting needed
             num_files = (total_samples + max_samples_per_file - 1) // max_samples_per_file
             logger.info(f"\n数据量超过限制，将切分为 {num_files} 个文件")
             
@@ -409,7 +409,7 @@ class FieldDataExtractor:
 
 
 def parse_args():
-    """解析命令行参数"""
+    """Parse command line arguments"""
     parser = argparse.ArgumentParser(
         description='从现场数据中提取压裂段数据',
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -443,11 +443,11 @@ def parse_args():
 
 
 def main():
-    """主函数"""
+    """Main function"""
     args = parse_args()
     
-    # 定义输入配置
-    # 这里可以根据实际情况修改压裂段配置
+    # Define input configurations
+    # Adjust the fracture segment configuration here as needed
     input_configs = [
         
     ]
@@ -458,7 +458,7 @@ def main():
     logger.info(f"  采样步长: {args.step_size}")
     logger.info(f"  输入配置数: {len(input_configs)}")
     
-    # 创建提取器
+    # Create the extractor
     extractor = FieldDataExtractor(
         input_configs=input_configs,
         output_dir=args.output_dir,
@@ -468,11 +468,11 @@ def main():
         num_channels=args.num_channels
     )
     
-    # 提取数据
+    # Extract data
     success = extractor.extract_all()
     
     if success:
-        # 保存数据
+        # Save data
         extractor.save_to_npz(output_base_name=args.output_name)
         logger.info("\n✓ 全部处理完成！")
     else:

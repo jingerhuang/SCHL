@@ -1,19 +1,19 @@
 """
-高级噪声增强模块 (GPU 优化版)
+Advanced noise augmentation module (GPU-optimized version)
 
-提供模拟真实测井环境的多种数据增强策略，替代简单的高斯白噪声。
-所有增强操作后会自动进行最大绝对值归一化（max(abs(x)) = 1）。
+Provides multiple data-augmentation strategies simulating real logging environments, replacing simple Gaussian white noise.
+All augmentation operations are followed by automatic max-absolute-value normalization (max(abs(x)) = 1).
 
-优化要点：
-  - 全批量 GPU 向量化计算，消除所有 .item() 同步和 Python for 循环
-  - 每样本独立随机决策，使用 _apply_conditional 仅对选中样本执行增强
-  - 时序扭曲 / 时域抖动 / 频段掩蔽 均使用 torch.gather / 索引操作实现
+Optimization points:
+  - Fully batched GPU vectorized computation, eliminating all .item() synchronizations and Python for loops
+  - Independent random decisions per sample, using _apply_conditional to apply augmentation only to selected samples
+  - Time warping / time jitter / frequency-band masking are all implemented with torch.gather / indexing operations
 
-使用方式：
+Usage:
     from noise_augmentation import AdvancedNoiseAugmentor
     
     augmentor = AdvancedNoiseAugmentor()
-    # x: (B, C, L) GPU tensor, 训练循环中调用
+    # x: (B, C, L) GPU tensor, called within the training loop
     augmented = augmentor.augment(x, training=True)
 """
 
@@ -23,10 +23,10 @@ import torch.nn.functional as F
 
 class AdvancedNoiseAugmentor:
     """
-    高级噪声增强器 (GPU 批量优化)
+    Advanced noise augmentor (GPU batch-optimized)
     
-    支持多种测井数据增强策略的组合应用。
-    所有方法均接受 (B, C, L) 批量输入，在 GPU 上全向量化执行。
+    Supports combinations of multiple logging data augmentation strategies.
+    All methods accept (B, C, L) batch input and execute fully vectorized on the GPU.
     """
     
     def __init__(self, 
@@ -44,19 +44,19 @@ class AdvancedNoiseAugmentor:
                  frequency_mask_ratio=0.1):
         """
         Args:
-            amplitude_noise_prob: 幅值依赖噪声的应用概率
-            channel_dropout_prob: 通道Dropout的应用概率
-            time_warping_prob: 时序扭曲的应用概率
-            time_jitter_prob: 时域抖动的应用概率
-            amplitude_scaling_prob: 幅度缩放的应用概率
-            frequency_masking_prob: 频段掩蔽的应用概率
+            amplitude_noise_prob: probability of applying amplitude-dependent noise
+            channel_dropout_prob: probability of applying channel dropout
+            time_warping_prob: probability of applying time warping
+            time_jitter_prob: probability of applying time jitter
+            amplitude_scaling_prob: probability of applying amplitude scaling
+            frequency_masking_prob: probability of applying frequency-band masking
             
-            amplitude_noise_base_std: 幅值依赖噪声的基础标准差
-            channel_dropout_max: 最多屏蔽的通道数
-            time_warping_factor: 时序扭曲的最大比例（±5%）
-            time_jitter_range: 时域抖动的最大平移范围（采样点数）
-            amplitude_scaling_range: 幅度缩放的随机因子范围
-            frequency_mask_ratio: 频段掩蔽的比例（占频谱的比例）
+            amplitude_noise_base_std: base standard deviation of amplitude-dependent noise
+            channel_dropout_max: maximum number of channels to mask
+            time_warping_factor: maximum time-warp ratio (±5%)
+            time_jitter_range: maximum time-jitter shift range (in sampling points)
+            amplitude_scaling_range: range of random factors for amplitude scaling
+            frequency_mask_ratio: frequency-band masking ratio (fraction of the spectrum)
         """
         self.amplitude_noise_prob = amplitude_noise_prob
         self.channel_dropout_prob = channel_dropout_prob
@@ -73,21 +73,21 @@ class AdvancedNoiseAugmentor:
         self.frequency_mask_ratio = frequency_mask_ratio
     
     # ==================================================================
-    #  工具方法
+    #  Utility methods
     # ==================================================================
     
     def _normalize(self, x):
         """
-        最大绝对值归一化：确保 max(abs(x)) = 1。
-        支持 (C, L) 和 (B, C, L)。
+        Max-absolute-value normalization: ensures max(abs(x)) = 1.
+        Supports (C, L) and (B, C, L).
         """
         max_abs = torch.max(torch.abs(x)) + 1e-8
         return x / max_abs
     
     def _apply_conditional(self, x, mask, augment_fn):
         """
-        条件应用增强：仅对 mask=True 的样本执行 augment_fn，
-        其余样本保持原值。避免为不需要增强的样本浪费计算。
+        Conditionally apply augmentation: run augment_fn only on samples with mask=True,
+        leaving the other samples unchanged. Avoids wasting computation on samples that need no augmentation.
         
         Args:
             x: (B, C, L)
@@ -102,7 +102,7 @@ class AdvancedNoiseAugmentor:
         if mask.all():
             return augment_fn(x)
         
-        # 仅处理选中的样本，然后散射回原位
+        # Process only the selected samples, then scatter them back in place
         x_selected = x[mask]                     # (K, C, L)
         x_augmented = augment_fn(x_selected)     # (K, C, L)
         x_out = x.clone()
@@ -110,12 +110,12 @@ class AdvancedNoiseAugmentor:
         return x_out
     
     # ==================================================================
-    #  增强策略 (均支持 (B, C, L) 批量输入)
+    #  Augmentation strategies (all support (B, C, L) batch input)
     # ==================================================================
     
     def amplitude_dependent_noise(self, x):
         """
-        幅值依赖噪声：噪声标准差与信号局部幅值成正比。
+        Amplitude-dependent noise: noise standard deviation is proportional to the local signal amplitude.
         
         Args:
             x: (B, C, L)
@@ -126,7 +126,7 @@ class AdvancedNoiseAugmentor:
         kernel_size = 21
         padding = kernel_size // 2
         
-        # 将 (B, C, L) 展平为 (B*C, 1, L) 供 avg_pool1d
+        # Flatten (B, C, L) to (B*C, 1, L) for avg_pool1d
         x_flat = torch.abs(x).reshape(B * C, 1, L)
         local_amp = F.avg_pool1d(
             x_flat, kernel_size=kernel_size, stride=1, padding=padding
@@ -138,7 +138,7 @@ class AdvancedNoiseAugmentor:
     
     def channel_dropout(self, x):
         """
-        通道 Dropout：每样本独立随机屏蔽若干通道，模拟仪器故障。
+        Channel dropout: independently and randomly mask several channels per sample, simulating instrument failure.
         
         Args:
             x: (B, C, L)
@@ -150,11 +150,11 @@ class AdvancedNoiseAugmentor:
             return x
         
         max_drop = min(self.channel_dropout_max, C)
-        # 每样本随机决定屏蔽通道数 (1..max_drop)
+        # Randomly decide the number of masked channels per sample (1..max_drop)
         num_drop = torch.randint(1, max_drop + 1, (B,), device=x.device)
         drop_prob = num_drop.float() / C          # (B,)
         
-        # 每通道按概率独立屏蔽 (期望屏蔽数 = num_drop[b])
+        # Independently mask each channel with that probability (expected masked count = num_drop[b])
         rand_vals = torch.rand(B, C, device=x.device)  # (B, C)
         mask = (rand_vals >= drop_prob.unsqueeze(1)).to(x.dtype)  # (B, C)
         
@@ -162,8 +162,8 @@ class AdvancedNoiseAugmentor:
     
     def time_warping(self, x):
         """
-        时序扭曲：对时间轴进行平滑拉伸/压缩。
-        使用 torch.gather 一次性对所有通道做线性插值。
+        Time warping: smooth stretching/compression along the time axis.
+        Uses torch.gather to perform linear interpolation across all channels at once.
         
         Args:
             x: (B, C, L)
@@ -174,32 +174,32 @@ class AdvancedNoiseAugmentor:
         device = x.device
         warp_factor = self.time_warping_factor
         
-        # 基础均匀网格 (L,)
+        # Base uniform grid (L,)
         base_grid = torch.linspace(-1, 1, L, device=device)
         
-        # 每样本独立随机扰动 → 平滑扭曲网格
+        # Independent random perturbation per sample → smooth warped grid
         perturbation = torch.randn(B, L, device=device) * warp_factor * 0.1
         warped = base_grid.unsqueeze(0) + perturbation.cumsum(dim=1) * warp_factor  # (B, L)
         
-        # 逐样本归一化到 [-1, 1]
+        # Normalize per sample to [-1, 1]
         w_min = warped.min(dim=1, keepdim=True).values
         w_max = warped.max(dim=1, keepdim=True).values
         warped = 2.0 * (warped - w_min) / (w_max - w_min + 1e-8) - 1.0
         
-        # 映射到 [0, L-1] 浮点索引
+        # Map to floating-point indices in [0, L-1]
         indices = (warped + 1.0) / 2.0 * (L - 1)           # (B, L)
         
-        # 线性插值: 地板 / 天花板索引 + 权重
+        # Linear interpolation: floor / ceil indices + weight
         idx_floor = torch.floor(indices).long().clamp(0, L - 1)  # (B, L)
         idx_ceil = torch.ceil(indices).long().clamp(0, L - 1)    # (B, L)
         weight = indices - idx_floor.float()                     # (B, L)
         
-        # 扩展索引到通道维度 → (B, C, L)
+        # Expand indices to the channel dimension → (B, C, L)
         idx_floor_exp = idx_floor.unsqueeze(1).expand(-1, C, -1)
         idx_ceil_exp = idx_ceil.unsqueeze(1).expand(-1, C, -1)
         weight_exp = weight.unsqueeze(1).expand(-1, C, -1)
         
-        # 批量 gather + 线性混合
+        # Batched gather + linear blend
         x_floor = torch.gather(x, 2, idx_floor_exp)
         x_ceil = torch.gather(x, 2, idx_ceil_exp)
         
@@ -207,8 +207,8 @@ class AdvancedNoiseAugmentor:
     
     def time_jitter(self, x):
         """
-        时域抖动：每样本沿时间轴独立随机循环平移。
-        使用索引操作替代 torch.roll（因为 batch 内各样本平移量不同）。
+        Time jitter: independently apply a random circular shift along the time axis per sample.
+        Uses indexing instead of torch.roll (because the shift amount differs across samples in a batch).
         
         Args:
             x: (B, C, L)
@@ -218,13 +218,13 @@ class AdvancedNoiseAugmentor:
         B, C, L = x.shape
         device = x.device
         
-        # 每样本独立随机平移量
+        # Independent random shift per sample
         shifts = torch.randint(
             -self.time_jitter_range, self.time_jitter_range + 1,
             (B,), device=device
         )  # (B,)
         
-        # 构建平移后的索引 (循环移位)
+        # Build shifted indices (circular shift)
         base_idx = torch.arange(L, device=device).unsqueeze(0).expand(B, -1)  # (B, L)
         shifted_idx = (base_idx - shifts.unsqueeze(1)) % L                     # (B, L)
         shifted_idx_exp = shifted_idx.unsqueeze(1).expand(-1, C, -1)           # (B, C, L)
@@ -233,7 +233,7 @@ class AdvancedNoiseAugmentor:
     
     def amplitude_scaling(self, x):
         """
-        幅度缩放：每样本每通道独立乘以随机因子，模拟探头耦合变化。
+        Amplitude scaling: independently multiply each sample and channel by a random factor, simulating probe-coupling variation.
         
         Args:
             x: (B, C, L)
@@ -247,7 +247,7 @@ class AdvancedNoiseAugmentor:
     
     def frequency_band_masking(self, x):
         """
-        频段掩蔽：每样本在频域独立随机屏蔽某频带。
+        Frequency-band masking: independently mask a random frequency band per sample in the frequency domain.
         
         Args:
             x: (B, C, L)
@@ -257,18 +257,18 @@ class AdvancedNoiseAugmentor:
         B, C, L = x.shape
         device = x.device
         
-        # FFT → 频域
+        # FFT → frequency domain
         xf = torch.fft.rfft(x, dim=-1)              # (B, C, L//2+1)
         freq_len = xf.shape[-1]
         
         mask_width = max(1, int(freq_len * self.frequency_mask_ratio))
         if mask_width >= freq_len - 1:
-            return x  # 频带太宽，不屏蔽
+            return x  # Band too wide, skip masking
         
-        # 每样本独立随机起始位置 (避开直流分量)
+        # Independent random start position per sample (avoid the DC component)
         start_idx = torch.randint(1, freq_len - mask_width, (B,), device=device)  # (B,)
         
-        # 构造 (B, freq_len) 掩码
+        # Build (B, freq_len) mask
         freq_range = torch.arange(freq_len, device=device).unsqueeze(0)            # (1, freq_len)
         in_band = (freq_range >= start_idx.unsqueeze(1)) & \
                   (freq_range < (start_idx + mask_width).unsqueeze(1))             # (B, freq_len)
@@ -278,27 +278,27 @@ class AdvancedNoiseAugmentor:
         return torch.fft.irfft(xf_masked, n=L, dim=-1)
     
     # ==================================================================
-    #  主入口
+    #  Main entry point
     # ==================================================================
     
     def augment(self, x, training=True):
         """
-        GPU 批量增强入口。
+        GPU batch augmentation entry point.
         
-        预生成全部随机决策 (GPU tensor, 无 CPU 同步)，
-        然后按需依次应用各增强策略。
+        Pre-generate all random decisions (GPU tensors, no CPU sync),
+        then apply each augmentation strategy in sequence as needed.
         
         Args:
-            x: (B, C, L) GPU tensor (也支持 (C, L), 自动升维)
-            training: 是否处于训练模式
+            x: (B, C, L) GPU tensor (also supports (C, L), automatically expanded)
+            training: whether in training mode
         
         Returns:
-            增强后的张量，同 shape
+            Augmented tensor with the same shape
         """
         if not training:
             return x
         
-        # 统一为 3D 批量格式
+        # Standardize to 3D batch format
         squeeze_out = False
         if x.dim() == 2:
             x = x.unsqueeze(0)
@@ -307,7 +307,7 @@ class AdvancedNoiseAugmentor:
         B = x.shape[0]
         device = x.device
         
-        # ---- 一次性预生成所有增强决策 (GPU tensor, 零同步) ----
+        # ---- Pre-generate all augmentation decisions at once (GPU tensors, zero sync) ----
         decisions = {
             'amp_noise':   torch.rand(B, device=device) < self.amplitude_noise_prob,
             'ch_dropout':  torch.rand(B, device=device) < self.channel_dropout_prob,
@@ -319,7 +319,7 @@ class AdvancedNoiseAugmentor:
         
         x_aug = x
         
-        # ---- 依次条件应用 (仅对选中的样本执行增强) ----
+        # ---- Apply conditionally in sequence (augment only selected samples) ----
         if decisions['amp_noise'].any():
             x_aug = self._apply_conditional(
                 x_aug, decisions['amp_noise'], self.amplitude_dependent_noise)
@@ -344,7 +344,7 @@ class AdvancedNoiseAugmentor:
             x_aug = self._apply_conditional(
                 x_aug, decisions['freq_mask'], self.frequency_band_masking)
         
-        # ---- 最终归一化 ----
+        # ---- Final normalization ----
         x_aug = self._normalize(x_aug)
         
         if squeeze_out:
@@ -353,27 +353,27 @@ class AdvancedNoiseAugmentor:
 
 
 # ======================================================================
-#  便捷函数 (保持向后兼容)
+#  Convenience function (kept for backward compatibility)
 # ======================================================================
 
 def apply_noise_augmentation(x, training=True, **kwargs):
     """
-    便捷函数：应用噪声增强。
+    Convenience function: apply noise augmentation.
     
     Args:
-        x: (B, C, L) 或 (C, L) GPU tensor
-        training: 是否处于训练模式
-        **kwargs: 传递给 AdvancedNoiseAugmentor 的参数
+        x: (B, C, L) or (C, L) GPU tensor
+        training: whether in training mode
+        **kwargs: arguments passed to AdvancedNoiseAugmentor
     
     Returns:
-        增强后的张量
+        Augmented tensor
     """
     augmentor = AdvancedNoiseAugmentor(**kwargs)
     return augmentor.augment(x, training=training)
 
 
 # ======================================================================
-#  自测
+#  Self-test
 # ======================================================================
 
 if __name__ == "__main__":
@@ -382,7 +382,7 @@ if __name__ == "__main__":
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     print(f"运行设备: {device}")
     
-    # 测试单样本 (C, L)
+    # Test single sample (C, L)
     test_data = torch.randn(8, 400, device=device)
     print(f"\n原始数据形状: {test_data.shape}")
     print(f"原始数据范围: [{test_data.min():.4f}, {test_data.max():.4f}]")
@@ -394,15 +394,15 @@ if __name__ == "__main__":
     print(f"增强后数据范围: [{augmented_data.min():.4f}, {augmented_data.max():.4f}]")
     print(f"最大绝对值: {torch.max(torch.abs(augmented_data)):.6f}")
     
-    # 验证归一化
+    # Verify normalization
     assert torch.isclose(torch.max(torch.abs(augmented_data)), torch.tensor(1.0, device=device), atol=1e-6), \
         "归一化失败！"
     print("OK: normalization check passed")
         
-    # 测试批量数据 (B, C, L)
+    # Test batch data (B, C, L)
     batch_data = torch.randn(64, 8, 400, device=device)
     
-    # 预热 + 计时
+    # Warm-up + timing
     import time
     _ = augmentor.augment(batch_data, training=True)
     if device.type == 'cuda':
@@ -420,7 +420,7 @@ if __name__ == "__main__":
     print(f"批量最大绝对值: {torch.max(torch.abs(augmented_batch)):.6f}")
     print(f"{n_iters} 次增强耗时: {elapsed:.3f}s (平均 {elapsed/n_iters*1000:.2f}ms/batch)")
     
-    # 验证训练/评估模式
+    # Verify training/eval mode
     eval_data = augmentor.augment(batch_data, training=False)
     assert torch.equal(eval_data, batch_data), "评估模式应原样返回！"
     print("OK: eval mode check passed")

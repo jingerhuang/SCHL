@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
-交互式打标工具 (Streamlit) - 用于现场数据压裂段标注
+Interactive labeling tool (Streamlit) - for annotating fracture segments in field data
 
-功能：
-- 显示 (深度 × 时间采样) 差值热力图，数据来源: post[1,:] - pre[1,:]
-- 交互式阈值设定（low/high），低于 low 或高于 high 的值置为 low（背景）
-- 支持交互式标注压裂段，每个段可设置独立的羽化值
-- 标注确认后叠加色块（核心区红色，羽化区橙色）
-- 支持手动调整颜色条范围、一键切换是否取绝对值
-- 标注结果保存到对应井段的 deep.json（per-CSV 格式）
-- 每个 CSV 配对文件独立打标
+Features:
+- Show a (depth x time sample) difference heatmap, computed from post[1,:] - pre[1,:]
+- Interactive thresholds (low/high): values below low or above high are set to low (background)
+- Interactively annotate fracture segments, each with its own feathering width
+- Overlay color blocks after confirming (core zone red, feathering zone orange)
+- Support manual colorbar range adjustment and a one-click toggle for absolute values
+- Save annotations to deep.json of the corresponding well section (per-CSV format)
+- Each CSV pair is labeled independently
 
-使用方式:
+Usage:
     streamlit run preprocessing/label_tool.py
-    或
+    or
     cd preprocessing && streamlit run label_tool.py
 """
 
@@ -30,12 +30,12 @@ from collections import defaultdict
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
-# STC 速度分析
+# STC velocity analysis
 import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from model_stc import STCPipeline as STCPipelineMod
 
-# ==================== 页面配置 ====================
+# ==================== Page configuration ====================
 st.set_page_config(
     page_title="压裂段打标工具",
     page_icon="🏷️",
@@ -43,27 +43,27 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# ==================== 工具函数 ====================
+# ==================== Utility functions ====================
 
 
 def get_field_dir() -> Path:
-    """获取 field 数据目录的绝对路径"""
+    """Get the absolute path of the field data directory"""
     script_dir = Path(__file__).resolve().parent
     return (script_dir.parent / 'field').resolve()
 
 
 def discover_csv_pairs(folder_path: Path) -> list[str]:
     """
-    发现文件夹中的 CSV 配对。
+    Discover the CSV pairs in a folder.
 
-    返回: 配对键列表, 如 ["SEG001", "SEG002", ...]
+    Returns: list of pair keys, e.g. ["SEG001", "SEG002", ...]
     """
     pairs = set()
     for f in folder_path.iterdir():
         if f.suffix != '.csv' or f.name.startswith('.'):
             continue
-        name = f.stem  # 不带扩展名
-        # 移除 压前_ 或 压后_ 前缀得到配对键
+        name = f.stem  # without extension
+        # Strip the 压前_ or 压后_ prefix to get the pair key
         for prefix in ('压后_', '压前_'):
             if name.startswith(prefix):
                 pairs.add(name[len(prefix):])
@@ -73,10 +73,10 @@ def discover_csv_pairs(folder_path: Path) -> list[str]:
 
 def load_csv_pair(folder_path: Path, pair_key: str):
     """
-    加载一对压前/压后 CSV 数据。
+    Load a pair of pre/post-fracturing CSV data.
 
-    返回: (pre_data, post_data, depth_array) 或 (None, None, None)
-    pre_data/post_data 形状为 (n_depths, 8, 400)
+    Returns: (pre_data, post_data, depth_array) or (None, None, None)
+    pre_data/post_data have shape (n_depths, 8, 400)
     """
     pre_path = folder_path / f'压前_{pair_key}.csv'
     post_path = folder_path / f'压后_{pair_key}.csv'
@@ -92,14 +92,14 @@ def load_csv_pair(folder_path: Path, pair_key: str):
     pre_data = pre_df.iloc[:, 1:].values.astype(np.float64)
     post_data = post_df.iloc[:, 1:].values.astype(np.float64)
 
-    # 找重叠深度范围
+    # Find the overlapping depth range
     com_start = max(depth_pre[0], depth_post[0])
     com_end = min(depth_pre[-1], depth_post[-1])
 
     if com_start >= com_end:
         return None, None, None
 
-    # 裁剪到重叠范围
+    # Crop to the overlapping range
     pre_start = np.searchsorted(depth_pre, com_start, side='right') - 1
     pre_end = np.searchsorted(depth_pre, com_end, side='left') + 1
     post_start = np.searchsorted(depth_post, com_start, side='right') - 1
@@ -109,15 +109,15 @@ def load_csv_pair(folder_path: Path, pair_key: str):
     pre_data = pre_data[pre_start:pre_end].reshape(-1, 8, 400)
     post_data = post_data[post_start:post_end].reshape(-1, 8, 400)
 
-    # 确保两者长度一致（取较小值）
+    # Ensure equal lengths (use the smaller one)
     min_len = min(len(pre_data), len(post_data))
     return pre_data[:min_len], post_data[:min_len], depth[:min_len]
 
 
 def normalize_to_range(data):
     """
-    以整个矩阵的最高绝对值归一化到 [-1, 1]。
-    保留通道间振幅对比关系（与 field_preprocess.py 保持一致）。
+    Normalize the whole matrix to [-1, 1] by its maximum absolute value.
+    Preserves amplitude contrast between channels (consistent with field_preprocess.py).
     """
     max_abs = np.max(np.abs(data))
     if max_abs < 1e-10:
@@ -127,25 +127,25 @@ def normalize_to_range(data):
 
 def compute_diff_image(pre_data, post_data):
     """
-    计算差值图像: 每个深度点独立归一化 pre/post (8,400) 后，
-    计算 8个接收器平均的 post - pre 差值。
+    Compute the difference image: after normalizing pre/post (8,400) independently per depth point,
+    compute the post - pre difference averaged over the 8 receivers.
 
-    返回: (n_depths, 400) 的差值矩阵
+    Returns: difference matrix of shape (n_depths, 400)
     """
     n_depths = len(pre_data)
     diff = np.zeros((n_depths, 400), dtype=np.float64)
     for i in range(n_depths):
-        pre_norm = normalize_to_range(pre_data[i])   # (8, 400) → [-1, 1]
-        post_norm = normalize_to_range(post_data[i])  # (8, 400) → [-1, 1]
+        pre_norm = normalize_to_range(pre_data[i])   # (8, 400) -> [-1, 1]
+        post_norm = normalize_to_range(post_data[i])  # (8, 400) -> [-1, 1]
         diff_per_az = post_norm - pre_norm            # (8, 400)
-        diff[i] = diff_per_az.mean(axis=0)            # 8方位平均 → (400,)
+        diff[i] = diff_per_az.mean(axis=0)            # average over 8 azimuths -> (400,)
     return diff
 
 
 def apply_threshold(data, low, high):
     """
-    应用阈值钳制: < low → low, > high → low
-    与 show_data.py default_showFun 一致
+    Apply threshold clamping: < low -> low, > high -> low
+    Consistent with default_showFun in show_data.py
     """
     clamped = np.where(data < low, low, data)
     clamped = np.where(clamped > high, low, clamped)
@@ -155,22 +155,22 @@ def apply_threshold(data, low, high):
 def compute_velocity_profile(pre_data, post_data, depth_array,
                               out_v=50, stride=1, device=None):
     """
-    使用 model_stc.STCPipeline 分别计算压前和压后每个深度点的最可能波速。
-    最可能波速 = STC 相干图中峰值对应的速度（最大相干值的速度坐标）。
-    主频 Fx 自动从每个深度点的频谱中提取（峰值频率）。
+    Use model_stc.STCPipeline to compute the most likely wave velocity at each depth point before and after fracturing.
+    Most likely velocity = velocity at the peak of the STC coherence image (velocity coordinate of the maximum coherence).
+    The dominant frequency Fx is extracted automatically from each depth point's spectrum (peak frequency).
 
     Args:
-        pre_data:   (n_depths, 8, 400) 压前数据
-        post_data:  (n_depths, 8, 400) 压后数据
-        depth_array:(n_depths,) 深度值
-        out_v:      慢度/速度分辨率（STC输出速度轴点数，默认50）
-        stride:     每隔 stride 个深度点采样计算 STC（加速）
-        device:     计算设备，默认自动选择
+        pre_data:   (n_depths, 8, 400) pre-fracturing data
+        post_data:  (n_depths, 8, 400) post-fracturing data
+        depth_array:(n_depths,) depth values
+        out_v:      slowness/velocity resolution (number of points on the STC output velocity axis, default 50)
+        stride:     compute STC every stride depth points (for speed)
+        device:     compute device, chosen automatically by default
 
     Returns:
-        v_pre_peak:  (n_depths,)  压前最可能波速 (m/s)
-        v_post_peak: (n_depths,)  压后最可能波速 (m/s)
-        fx_arr:      (n_depths,)  各深度点自动提取的主频 (Hz)
+        v_pre_peak:  (n_depths,)  most likely velocity before fracturing (m/s)
+        v_post_peak: (n_depths,)  most likely velocity after fracturing (m/s)
+        fx_arr:      (n_depths,)  dominant frequency extracted at each depth point (Hz)
     """
     import torch
     n_depths = len(pre_data)
@@ -179,20 +179,20 @@ def compute_velocity_profile(pre_data, post_data, depth_array,
     if device is None:
         device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
-    DT = 0.000036  # 36ns 固定时间步长
+    DT = 0.000036  # 36ns fixed time step
 
-    # 自动提取每个深度点的主频（峰值频率）
+    # Automatically extract the dominant frequency (peak frequency) of each depth point
     def extract_fx(data_block):
-        """从 (8,400) 波形块提取主导频率 (Hz)"""
+        """Extract the dominant frequency (Hz) from an (8,400) waveform block"""
         spec = np.abs(np.fft.rfft(data_block, axis=1))  # (8, 201)
-        spec_avg = spec.mean(axis=0)  # 8接收器平均谱
+        spec_avg = spec.mean(axis=0)  # average spectrum of the 8 receivers
         freqs = np.fft.rfftfreq(400, d=DT)
-        # 限制在 500~10000 Hz 范围内找峰值
+        # Restrict the peak search to 500~10000 Hz
         mask = (freqs >= 500) & (freqs <= 10000)
         if mask.any():
             peak_idx = np.argmax(spec_avg[mask])
             return float(freqs[mask][peak_idx])
-        return 3000.0  # 默认回退
+        return 3000.0  # default fallback
 
     fx_values = np.array([extract_fx(pre_data[i]) for i in indices])
 
@@ -204,8 +204,8 @@ def compute_velocity_profile(pre_data, post_data, depth_array,
 
     def compute_peak_velocity(data_blocks):
         """
-        对 data_blocks (n_samples, 8, 400) 计算 STC，提取峰值速度。
-        返回: (n_samples,) 最可能波速 (m/s)
+        Compute STC for data_blocks (n_samples, 8, 400) and extract the peak velocity.
+        Returns: (n_samples,) most likely velocity (m/s)
         """
         batch_data = torch.from_numpy(
             data_blocks[indices].astype(np.float64)
@@ -214,30 +214,30 @@ def compute_velocity_profile(pre_data, post_data, depth_array,
 
         with torch.no_grad():
             stc_out, s_edges, _, _ = pipeline(batch_data, fx_tensor)
-        # stc_out: (B, out_v, out_t), s_edges: (B, 2) → [s_min, s_max]
+        # stc_out: (B, out_v, out_t), s_edges: (B, 2) -> [s_min, s_max]
 
         stc_np = stc_out.cpu().numpy()        # (B, out_v, out_t)
         s_edges_np = s_edges.cpu().numpy()    # (B, 2)
 
         v_peaks = np.zeros(len(indices), dtype=np.float64)
         for b in range(len(indices)):
-            s_min = float(s_edges_np[b, 0])   # 最小慢度
-            s_max = float(s_edges_np[b, 1])   # 最大慢度
-            # 慢度轴线性分布 → 速度轴 = 1/慢度
+            s_min = float(s_edges_np[b, 0])   # minimum slowness
+            s_max = float(s_edges_np[b, 1])   # maximum slowness
+            # Slowness axis is linear -> velocity axis = 1/slowness
             s_axis = np.linspace(s_min, s_max, out_v)
-            v_axis = 1.0 / s_axis             # (out_v,) 速度递增
-            # 沿时间轴取 max 得到各速度的最大相干值
+            v_axis = 1.0 / s_axis             # (out_v,) velocity increases along the axis
+            # Take max along the time axis to get the peak coherence for each velocity
             coherence_peak = stc_np[b].max(axis=1)  # (out_v,)
             best_idx = int(np.argmax(coherence_peak))
             v_peaks[b] = float(v_axis[best_idx])
         return v_peaks
 
-    # 压前峰值速度
+    # Peak velocity before fracturing
     v_pre_peaks = compute_peak_velocity(pre_data)
-    # 压后峰值速度
+    # Peak velocity after fracturing
     v_post_peaks = compute_peak_velocity(post_data)
 
-    # 插值到全部深度点
+    # Interpolate to all depth points
     v_pre_full = np.interp(depth_array, depth_array[indices], v_pre_peaks)
     v_post_full = np.interp(depth_array, depth_array[indices], v_post_peaks)
     fx_full = np.interp(depth_array, depth_array[indices], fx_values)
@@ -246,7 +246,7 @@ def compute_velocity_profile(pre_data, post_data, depth_array,
 
 
 def load_deep_config(folder_path: Path) -> dict:
-    """加载 deep.json，兼容新旧格式"""
+    """Load deep.json, supporting both old and new formats"""
     json_path = folder_path / 'deep.json'
     if not json_path.exists():
         return {
@@ -260,21 +260,21 @@ def load_deep_config(folder_path: Path) -> dict:
     with open(json_path, 'r', encoding='utf-8') as f:
         config = json.load(f)
 
-    # 兼容旧格式: {"fractures": [[start, end], ...]} 或方位格式
+    # Handle the old format: {"fractures": [[start, end], ...]} or the per-azimuth format
     fractures = config.get('fractures', {})
     if isinstance(fractures, list):
-        # 最旧格式: 全局标注段列表
+        # Oldest format: global list of annotated segments
         config['fractures'] = {'__legacy__': [
             {'start': float(s[0]), 'end': float(s[1]), 'feather': 1.0}
             for s in fractures
         ]}
     elif isinstance(fractures, dict):
-        # 检查是否为 per-azimuth 格式（key 是 "0","1",...,"7"）
+        # Check whether this is the per-azimuth format (keys "0","1",...,"7")
         az_keys = {str(i) for i in range(8)}
         if az_keys & set(fractures.keys()):
-            # per-azimuth 格式 → 转为 per-CSV（无法映射，保留为 legacy）
+            # per-azimuth format -> convert to per-CSV (cannot be mapped, kept as legacy)
             converted = {f'__legacy_az{k}__': v for k, v in fractures.items()}
-            # 也尝试合成为统一格式
+            # Also try merging into a unified format
             all_segs = []
             for az_str, segs in fractures.items():
                 for s in segs:
@@ -285,7 +285,7 @@ def load_deep_config(folder_path: Path) -> dict:
                 converted['__legacy__'] = all_segs
             config['fractures'] = converted
 
-    # 确保有默认阈值
+    # Ensure default thresholds exist
     config.setdefault('threshold_low', 0.2)
     config.setdefault('threshold_high', 0.7)
     config.setdefault('use_abs', False)
@@ -295,7 +295,7 @@ def load_deep_config(folder_path: Path) -> dict:
 
 
 def save_deep_config(folder_path: Path, config: dict):
-    """保存 deep.json"""
+    """Save deep.json"""
     json_path = folder_path / 'deep.json'
     with open(json_path, 'w', encoding='utf-8') as f:
         json.dump(config, f, indent=2, ensure_ascii=False)
@@ -303,16 +303,16 @@ def save_deep_config(folder_path: Path, config: dict):
 
 def get_segments_for_key(config: dict, pair_key: str) -> list[dict]:
     """
-    从配置中获取指定 CSV 配对的标注段。
+    Get the annotated segments for the given CSV pair from the config.
 
-    返回: [{'start': float, 'end': float, 'feather': float}, ...]
+    Returns: [{'start': float, 'end': float, 'feather': float}, ...]
     """
     fractures = config.get('fractures', {})
     segs = fractures.get(pair_key, [])
     if not segs and '__legacy__' in fractures:
         segs = fractures.get('__legacy__', [])
 
-    # 规范化
+    # Normalize
     result = []
     for s in segs:
         if isinstance(s, dict):
@@ -332,9 +332,9 @@ def get_segments_for_key(config: dict, pair_key: str) -> list[dict]:
 
 def get_usable_segments_for_key(config: dict, pair_key: str) -> list[dict]:
     """
-    从配置中获取指定 CSV 配对的可用段。
+    Get the usable segments for the given CSV pair from the config.
 
-    返回: [{'start': float, 'end': float}, ...]
+    Returns: [{'start': float, 'end': float}, ...]
     """
     usable = config.get('usable_segments', {})
     segs = usable.get(pair_key, [])
@@ -358,10 +358,10 @@ def get_usable_segments_for_key(config: dict, pair_key: str) -> list[dict]:
 
 def compute_label(depth_val: float, segments: list[dict]) -> float:
     """
-    根据深度值和标注段计算标签 (0~1)。
+    Compute the label (0~1) from a depth value and the annotated segments.
 
-    核心区: 1.0, 羽化区: (0, 1), 非压裂区: 0.0
-    多个段重叠时取最大值。
+    Core zone: 1.0, feathering zone: (0, 1), non-fractured zone: 0.0
+    Takes the maximum when segments overlap.
     """
     degree = 0.0
     for seg in segments:
@@ -378,11 +378,11 @@ def compute_label(depth_val: float, segments: list[dict]) -> float:
     return degree
 
 
-# ==================== 初始化 Session State ====================
+# ==================== Initialize Session State ====================
 
 
 def init_session_state():
-    """初始化所有 session_state 键"""
+    """Initialize all session_state keys"""
     defaults = {
         'selected_folder': None,
         'selected_csv': None,
@@ -390,31 +390,31 @@ def init_session_state():
         'pre_data': None,
         'post_data': None,
         'depth_array': None,
-        'diff_raw': None,          # 原始差值矩阵 (未钳制)
-        'diff_display': None,      # 当前显示的差值矩阵 (钳制后)
-        'segments': [],            # 当前 CSV 的标注段
-        'usable_segments': [],     # 当前 CSV 的可用段
-        'all_config': None,        # 完整的 deep.json 配置
+        'diff_raw': None,          # raw difference matrix (unclamped)
+        'diff_display': None,      # difference matrix currently displayed (after clamping)
+        'segments': [],            # annotated segments of the current CSV
+        'usable_segments': [],     # usable segments of the current CSV
+        'all_config': None,        # full deep.json config
         'folder_path_str': None,
         'pair_key': None,
-        'last_selected_csv': None,  # 用于检测 CSV 切换
-        # 编辑中的临时段
+        'last_selected_csv': None,  # used to detect CSV switches
+        # Temporary segment being edited
         'edit_start': 0.0,
         'edit_end': 0.0,
         'edit_feather': 1.0,
-        # STC 速度剖面
-        'stc_v_pre_peak': None,    # (n_depths,) 压前最可能波速
-        'stc_v_post_peak': None,   # (n_depths,) 压后最可能波速
-        'stc_fx_arr': None,        # (n_depths,) 自动提取的主频
-        'stc_out_v': 50,           # 慢度分辨率 (速度轴点数)
-        'stc_stride': 5,           # 采样步长
+        # STC velocity profile
+        'stc_v_pre_peak': None,    # (n_depths,) most likely velocity before fracturing
+        'stc_v_post_peak': None,   # (n_depths,) most likely velocity after fracturing
+        'stc_fx_arr': None,        # (n_depths,) automatically extracted dominant frequency
+        'stc_out_v': 50,           # slowness resolution (number of points on the velocity axis)
+        'stc_stride': 5,           # sampling stride
     }
     for key, val in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = val
 
 
-# ==================== 主界面 ====================
+# ==================== Main UI ====================
 
 
 def main():
@@ -425,11 +425,11 @@ def main():
 
     field_dir = get_field_dir()
 
-    # ========== 侧边栏 ==========
+    # ========== Sidebar ==========
     with st.sidebar:
         st.header("📁 数据选择")
 
-        # --- 文件夹选择 ---
+        # --- Folder selection ---
         folders = sorted(
             d.name for d in field_dir.iterdir()
             if d.is_dir() and not d.name.startswith('.')
@@ -451,18 +451,18 @@ def main():
 
         folder_path = field_dir / selected_folder
 
-        # 文件夹变化时重置
+        # Reset when the folder changes
         if st.session_state['selected_folder'] != selected_folder:
             st.session_state['selected_folder'] = selected_folder
             st.session_state['selected_csv'] = None
             st.session_state['data_loaded'] = False
             st.session_state['all_config'] = load_deep_config(folder_path)
 
-        # 首次加载配置
+        # Load the config on first use
         if st.session_state['all_config'] is None:
             st.session_state['all_config'] = load_deep_config(folder_path)
 
-        # --- CSV 配对选择 ---
+        # --- CSV pair selection ---
         pairs = discover_csv_pairs(folder_path)
         if not pairs:
             st.error("未找到 CSV 配对文件")
@@ -480,7 +480,7 @@ def main():
             help="选择一个压前/压后 CSV 配对进行标注",
         )
 
-        # CSV 变化时加载数据
+        # Load data when the CSV changes
         csv_changed = (st.session_state['selected_csv'] != selected_csv or
                        not st.session_state['data_loaded'])
         if csv_changed:
@@ -497,25 +497,25 @@ def main():
                 st.session_state['data_loaded'] = True
                 st.session_state['folder_path_str'] = str(folder_path)
                 st.session_state['pair_key'] = selected_csv
-                # 加载该配对的已有标注
+                # Load existing annotations for this pair
                 st.session_state['segments'] = get_segments_for_key(
                     st.session_state['all_config'], selected_csv)
-                # 加载该配对的已有可用段
+                # Load existing usable segments for this pair
                 st.session_state['usable_segments'] = get_usable_segments_for_key(
                     st.session_state['all_config'], selected_csv)
-                # 重置编辑深度范围到当前数据范围
+                # Reset the edit depth range to the current data range
                 st.session_state['edit_start'] = float(depth[0])
                 st.session_state['edit_end'] = float(depth[-1])
-                # 触发 STC 速度计算
+                # Trigger the STC velocity computation
                 st.session_state['stc_v_pre_peak'] = None
                 st.session_state['stc_v_post_peak'] = None
                 st.session_state['stc_fx_arr'] = None
 
-        # --- 显示设置 ---
+        # --- Display settings ---
         st.divider()
         st.header("🎨 显示设置")
 
-        # 阈值
+        # Thresholds
         config = st.session_state['all_config']
         th_low = st.slider(
             "低阈值 (low)", 0.0, 2.0,
@@ -539,7 +539,7 @@ def main():
             key='check_abs',
         )
 
-        # 颜色范围
+        # Color range
         col1, col2 = st.columns(2)
         with col1:
             vmin = st.number_input(
@@ -556,12 +556,12 @@ def main():
                 help="颜色条上限（留空自动）",
             )
 
-        # 更新阈值到配置
+        # Update the thresholds in the config
         st.session_state['all_config']['threshold_low'] = th_low
         st.session_state['all_config']['threshold_high'] = th_high
         st.session_state['all_config']['use_abs'] = use_abs
 
-        # 计算显示数据
+        # Compute the display data
         if st.session_state['data_loaded']:
             diff = st.session_state['diff_raw'].copy()
             if use_abs:
@@ -569,7 +569,7 @@ def main():
             diff_clamped = apply_threshold(diff, th_low, th_high)
             st.session_state['diff_display'] = diff_clamped
 
-        # --- STC 速度分析 ---
+        # --- STC velocity analysis ---
         st.divider()
         st.header("📡 地层速度 (STC)")
 
@@ -627,7 +627,7 @@ def main():
                 f"{fx_str}"
             )
 
-        # --- 标注段信息 ---
+        # --- Annotated segment info ---
         st.divider()
         st.header("📋 当前标注段")
         if st.session_state['segments']:
@@ -647,7 +647,7 @@ def main():
         )
         st.metric("已标注 CSV 数", f"{total_segs} 段")
 
-        # --- 可用段信息 ---
+        # --- Usable segment info ---
         st.divider()
         st.header("🟢 可用段")
         st.caption("仅可用段范围内的数据会被预处理到数据集")
@@ -665,7 +665,7 @@ def main():
         if total_usable > 0:
             st.caption(f"全局已设 {total_usable} 个可用段")
 
-    # ========== 主控区域 ==========
+    # ========== Main panel ==========
 
     if not st.session_state['data_loaded']:
         st.info("👈 请从左侧边栏选择一个 CSV 配对")
@@ -676,7 +676,7 @@ def main():
     n_depths = len(depth)
     depth_min, depth_max = float(depth[0]), float(depth[-1])
 
-    # --- 热力图 + 速度剖面（左右排布）---
+    # --- Heatmap + velocity profile (side by side) ---
     st.subheader(f"差值热力图 — {selected_csv}")
     n_time_cols = diff_display.shape[1]
     st.caption(
@@ -701,7 +701,7 @@ def main():
     zmax_val = vmax if vmax is not None else None
     colorscale = 'RdYlBu_r' if not use_abs else 'Viridis'
 
-    # ---- 热力图 ----
+    # ---- Heatmap ----
     heatmap_trace = go.Heatmap(
         z=diff_display,
         x=list(range(n_time_cols)),
@@ -728,7 +728,7 @@ def main():
     else:
         fig.add_trace(heatmap_trace)
 
-    # ---- 速度剖面 ----
+    # ---- Velocity profile ----
     if has_velocity:
         v_pre = st.session_state['stc_v_pre_peak']
         v_post = st.session_state['stc_v_post_peak']
@@ -756,18 +756,18 @@ def main():
             range=[v_min_all, v_max_all],
         )
 
-    # ---- 叠加标注段 (热力图) ----
+    # ---- Overlay annotated segments (heatmap) ----
     shapes_heatmap = []
     for seg in st.session_state['segments']:
         s, e, fv = seg['start'], seg['end'], seg['feather']
-        # 核心区
+        # Core zone
         shapes_heatmap.append(dict(
             type='rect', x0=-0.5, x1=n_time_cols - 0.5, y0=s, y1=e,
             fillcolor='rgba(220, 38, 38, 0.30)',
             line=dict(width=1, color='rgba(180, 20, 20, 0.7)'),
             layer='above',
         ))
-        # 羽化区
+        # Feathering zone
         if fv > 0:
             fl = max(depth_min, s - fv)
             if fl < s:
@@ -786,12 +786,12 @@ def main():
                     layer='above',
                 ))
 
-    # ---- 叠加标注段 (速度剖面) ----
+    # ---- Overlay annotated segments (velocity profile) ----
     shapes_velocity = []
     if has_velocity:
         for seg in st.session_state['segments']:
             s, e, fv = seg['start'], seg['end'], seg['feather']
-            # 核心区 - 横跨速度范围
+            # Core zone - spans the velocity range
             shapes_velocity.append(dict(
                 type='rect', x0=v_min_all, x1=v_max_all, y0=s, y1=e,
                 fillcolor='rgba(220, 38, 38, 0.25)',
@@ -799,7 +799,7 @@ def main():
                 layer='above',
                 xref='x2', yref='y2',
             ))
-            # 羽化区
+            # Feathering zone
             if fv > 0:
                 fl = max(depth_min, s - fv)
                 if fl < s:
@@ -820,7 +820,7 @@ def main():
                         xref='x2', yref='y2',
                     ))
 
-    # ---- 叠加可用段 (热力图) - 绿色半透明 ----
+    # ---- Overlay usable segments (heatmap) - semi-transparent green ----
     for seg in st.session_state['usable_segments']:
         s, e = seg['start'], seg['end']
         shapes_heatmap.append(dict(
@@ -830,7 +830,7 @@ def main():
             layer='above',
         ))
 
-    # ---- 叠加可用段 (速度剖面) - 绿色半透明 ----
+    # ---- Overlay usable segments (velocity profile) - semi-transparent green ----
     if has_velocity:
         for seg in st.session_state['usable_segments']:
             s, e = seg['start'], seg['end']
@@ -853,7 +853,7 @@ def main():
         legend=dict(x=1.05, y=1),
     )
 
-    # 更新热力图坐标轴
+    # Update the heatmap axes
     if has_velocity:
         fig.update_xaxes(
             title_text='时间采样序号', row=1, col=1,
@@ -879,7 +879,7 @@ def main():
 
     st.plotly_chart(fig, width='stretch', key='main_heatmap')
 
-    # --- 标注操作区 ---
+    # --- Annotation controls ---
     st.divider()
     st.subheader("✏️ 标注操作")
 
@@ -946,14 +946,14 @@ def main():
                 st.session_state['segments'].clear()
                 st.rerun()
 
-    # --- 热键提示 ---
+    # --- Shortcut tips ---
     st.caption(
         "💡 提示: 在热力图上滚轮缩放、拖动平移查看细节 | "
         "修改深度范围后点击「添加段」确认 | "
         "每次标注后请点击「保存」写入 deep.json"
     )
 
-    # --- 可用段操作区 ---
+    # --- Usable segment controls ---
     st.divider()
     st.subheader("🟢 可用段标注")
     st.caption("划定数据可用深度范围。设了可用段后，仅范围内的数据才会被预处理。不设则全深度可用。")
@@ -1002,25 +1002,25 @@ def main():
                 st.session_state['usable_segments'].clear()
                 st.rerun()
 
-    # --- 保存 ---
+    # --- Save ---
     st.divider()
     col_save, col_status = st.columns([1, 3])
     with col_save:
         if st.button("💾 保存到 deep.json", width='stretch', type='primary'):
-            # 更新配置中的当前 CSV 段
+            # Update the current CSV segments in the config
             fractures = st.session_state['all_config'].get('fractures', {})
             if isinstance(fractures, list):
-                # 旧格式全部转换
+                # Convert all old-format entries
                 fractures = {}
             fractures[st.session_state['pair_key']] = st.session_state['segments']
             st.session_state['all_config']['fractures'] = fractures
 
-            # 清理 __legacy__ 键
+            # Remove the __legacy__ keys
             to_del = [k for k in fractures if k.startswith('__legacy')]
             for k in to_del:
                 del fractures[k]
 
-            # 保存可用段
+            # Save usable segments
             usable_segs = st.session_state['all_config'].get('usable_segments', {})
             usable_segs[st.session_state['pair_key']] = st.session_state['usable_segments']
             st.session_state['all_config']['usable_segments'] = usable_segs
@@ -1031,11 +1031,11 @@ def main():
             )
             st.toast("✅ 已保存!", icon="✅")
 
-    # 显示保存路径
+    # Show the save path
     json_path = Path(st.session_state['folder_path_str']) / 'deep.json'
     st.caption(f"保存路径: `{json_path}`")
 
-    # --- 底部调试信息 ---
+    # --- Bottom debug info ---
     with st.expander("🔧 调试信息"):
         st.write("**原始数据形状**:", st.session_state['diff_raw'].shape)
         st.write("**显示数据形状**:", st.session_state['diff_display'].shape)

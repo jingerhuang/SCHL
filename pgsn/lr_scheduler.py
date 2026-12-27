@@ -1,19 +1,19 @@
 """
-学习率调度器 — Warmup + CosineAnnealingWarmRestarts
-  - Warmup: 线性升温, 稳定模型初始收敛方向
-  - WarmRestarts: 每 T_0 轮 LR 重置回峰值, 周期性"冲击"帮助逃离局部最优
+Learning-rate scheduler — Warmup + CosineAnnealingWarmRestarts
+  - Warmup: linear warm-up, stabilizes the model's initial convergence direction
+  - WarmRestarts: LR resets to the peak every T_0 epochs; periodic "kicks" help escape local optima
 
-相比平坦 CosineAnnealing 的优势:
-  - 标准 Cosine(T_max=300): LR 从 1e-4 单调降到 ~9e-5, 模型陷入局部最优后无法逃逸
-  - WarmRestarts(T_0=30): 每 30 轮 LR 跳回 1e-4, 模型有多次机会跳出局部盆地
+Advantages over flat CosineAnnealing:
+  - Standard Cosine(T_max=300): LR decreases monotonically from 1e-4 to ~9e-5; once trapped in a local optimum the model cannot escape
+  - WarmRestarts(T_0=30): LR jumps back to 1e-4 every 30 epochs, giving the model multiple chances to leave local basins
 
-使用方式:
+Usage:
   scheduler, warmup_epochs = create_scheduler(optimizer, config)
   for epoch in range(epochs):
       train(...)
       scheduler.step()
 
-自测: python lr_scheduler.py
+Self-test: python lr_scheduler.py
 """
 
 import math
@@ -25,26 +25,26 @@ from torch.optim.lr_scheduler import LambdaLR
 
 def _warmup_restarts_lambda(epoch, warmup_epochs, T_0, T_mult, eta_min_ratio):
     """
-    组合 warmup + cosine restarts 的 LR 乘数函数。
+    LR multiplier function combining warmup + cosine restarts.
 
-    epoch 解释:
-      0 .. warmup_epochs-1 : 线性 warmup  (0 → 1)
-      warmup_epochs ..      : cosine restarts (restart 后回到 1)
+    Epoch interpretation:
+      0 .. warmup_epochs-1 : linear warmup  (0 → 1)
+      warmup_epochs ..      : cosine restarts (returns to 1 after a restart)
     """
     if epoch < warmup_epochs:
         return (epoch + 1) / max(1, warmup_epochs)
 
-    # 减去 warmup, 在 restarts 周期内计算
+    # Subtract warmup and compute within the restart cycles
     e = epoch - warmup_epochs
 
-    # 定位当前周期: 累加 T_0, T_0*T_mult, T_0*T_mult^2 ...
+    # Locate the current cycle: accumulate T_0, T_0*T_mult, T_0*T_mult^2 ...
     current_T = T_0
     accumulated = 0
     while e >= accumulated + current_T:
         accumulated += current_T
         current_T *= T_mult
 
-    # 当前周期内的进度 [0, 1)
+    # Progress within the current cycle [0, 1)
     progress = (e - accumulated) / max(1, current_T)
 
     # cosine: 1 → eta_min_ratio
@@ -53,18 +53,18 @@ def _warmup_restarts_lambda(epoch, warmup_epochs, T_0, T_mult, eta_min_ratio):
 
 def create_scheduler(optimizer, config):
     """
-    根据配置创建学习率调度器。
+    Create a learning-rate scheduler from the configuration.
 
     Args:
-        optimizer: PyTorch 优化器 (AdamW)
-        config: dict, 包含以下键:
-            - learning_rate: float, 峰值 LR
-            - epochs: int, 总训练轮数
-            - warmup_epochs: int, 线性 warmup 轮数 (默认 10)
-            - T_0: int, 第一次 restart 周期长度 (默认 30)
-            - T_mult: int, restart 周期倍增因子 (默认 1, 等周期)
-            - eta_min: float, 最低 LR (默认 1e-6)
-            - scheduler_type: str, 'cosine_restarts' (默认) 或 'cosine'
+        optimizer: PyTorch optimizer (AdamW)
+        config: dict containing the following keys:
+            - learning_rate: float, peak LR
+            - epochs: int, total number of training epochs
+            - warmup_epochs: int, number of linear warmup epochs (default 10)
+            - T_0: int, length of the first restart cycle (default 30)
+            - T_mult: int, restart cycle growth factor (default 1, equal-length cycles)
+            - eta_min: float, minimum LR (default 1e-6)
+            - scheduler_type: str, 'cosine_restarts' (default) or 'cosine'
 
     Returns:
         scheduler, warmup_epochs: (LambdaLR, int)
@@ -85,7 +85,7 @@ def create_scheduler(optimizer, config):
         return scheduler, warmup_epochs
 
     elif scheduler_type == 'cosine':
-        # 回退: 标准 Warmup + CosineAnnealing (仅用于对比)
+        # Fallback: standard Warmup + CosineAnnealing (for comparison only)
         remaining = config['epochs'] - warmup_epochs
 
         def lr_lambda(epoch):
@@ -103,7 +103,7 @@ def create_scheduler(optimizer, config):
 
 def get_lr_curve(config):
     """
-    用于自测: 返回完整的 LR 曲线数组 (不依赖 optimizer)。
+    For self-testing: return the full LR curve array (independent of optimizer).
 
     Returns:
         lrs: np.ndarray, shape (epochs,)
@@ -129,5 +129,3 @@ def get_lr_curve(config):
         lrs.append(lr * factor)
 
     return np.array(lrs)
-
-

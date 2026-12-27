@@ -1,17 +1,17 @@
 """
-半监督训练入口 — PhysicsGuidedSiameseNet 压裂段评价模型 (V3 单时间模式)。
+Semi-supervised training entry point — PhysicsGuidedSiameseNet fracture-segment evaluation model (V3 single-time mode).
 
-训练策略: MC Dropout 半监督
-  - 有标签数据: 监督损失 (smoothness + contrastive + push + r_reg + domain)
-  - 无标签数据: MC Dropout 生成伪标签 → 与有标签数据混合训练
-  - 每 epoch: MC Dropout 更新伪标签 → 重建采样权重 → 联合训练
+Training strategy: MC Dropout semi-supervised
+  - Labeled data: supervised loss (smoothness + contrastive + push + r_reg + domain)
+  - Unlabeled data: MC Dropout generates pseudo-labels → mixed with labeled data for training
+  - Each epoch: MC Dropout updates pseudo-labels → rebuild sampling weights → joint training
 
-评估指标: AUPRC_norm (按井宏平均，归一化消除类别不平衡)
-早停条件: 验证集 AUPRC_norm 连续 patience 轮未提升
+Evaluation metric: AUPRC_norm (per-well macro-average, normalized to remove class imbalance)
+Early stopping: validation AUPRC_norm does not improve for `patience` consecutive epochs
 
-使用方式:
-    python pgsn/train.py                          # 默认配置
-    python pgsn/train.py --epochs 200 --lr 5e-5   # 命令行覆盖
+Usage:
+    python pgsn/train.py                          # default configuration
+    python pgsn/train.py --epochs 200 --lr 5e-5   # command-line overrides
 """
 import os
 import sys
@@ -29,7 +29,7 @@ import torch.nn as nn
 import torch.optim as optim
 from torch.utils.data import DataLoader, WeightedRandomSampler
 
-# 确保项目根目录在 path 中
+# Ensure the project root is on sys.path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 from pgsn.model import PhysicsGuidedSiameseNet
@@ -46,11 +46,11 @@ from pgsn.noise_augmentation import AdvancedNoiseAugmentor
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  随机种子固定
+#  Random seed fixing
 # ═══════════════════════════════════════════════════════════════════
 
 def set_seed(seed: int = 2024720707):
-    """固定全局随机种子，确保训练可复现。"""
+    """Fix the global random seed to ensure reproducible training."""
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -63,12 +63,12 @@ def set_seed(seed: int = 2024720707):
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  日志配置
+#  Logging setup
 # ═══════════════════════════════════════════════════════════════════
 
 def setup_logging(output_dir: str, log_file: str = 'train.log',
                   level: str = 'INFO') -> logging.Logger:
-    """配置日志双输出: 控制台 + 磁盘文件。"""
+    """Configure dual logging output: console + disk file."""
     os.makedirs(output_dir, exist_ok=True)
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
     base, ext = os.path.splitext(log_file)
@@ -93,11 +93,11 @@ def setup_logging(output_dir: str, log_file: str = 'train.log',
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  GPU 常驻数据集 (用于训练, 支持索引返回)
+#  GPU-resident dataset (for training, supports indexed access)
 # ═══════════════════════════════════════════════════════════════════
 
 class GPUTensorDataset(torch.utils.data.Dataset):
-    """从 GPU 张量中零拷贝切片的数据集。"""
+    """Dataset that slices GPU tensors with zero copy."""
     def __init__(self, data: torch.Tensor, labels: torch.Tensor = None,
                  source_names: list = None, is_simulation: list = None,
                  domain_ids: list = None):
@@ -130,7 +130,7 @@ class GPUTensorDataset(torch.utils.data.Dataset):
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  数据平衡: 采样权重构建 (V3 sqrt 井级软平衡策略)
+#  Data balancing: sampling weight construction (V3 sqrt well-level soft balancing)
 # ═══════════════════════════════════════════════════════════════════
 
 def build_combined_weights(all_labels_gpu: torch.Tensor, all_is_sim: list,
@@ -138,12 +138,12 @@ def build_combined_weights(all_labels_gpu: torch.Tensor, all_is_sim: list,
                            ramp_weight: float, simulation_ratio: float,
                            logger: logging.Logger = None) -> torch.Tensor:
     """
-    构建组合采样权重 (有标签 + 无标签伪标签)。
+    Build combined sampling weights (labeled + unlabeled pseudo-labels).
 
-    策略:
-      - 现场数据: 正/负类别内各井按 sqrt(n_well_samples) 分配预算
-      - 仿真数据: 四分类均分策略
-      - 无标签: active 样本均分 ramp_weight 预算
+    Strategy:
+      - Field data: within each positive/negative class, distribute budget to wells by sqrt(n_well_samples)
+      - Simulation data: four-class equal-split strategy
+      - Unlabeled: active samples split the ramp_weight budget equally
 
     Returns:
         weights: (N_total,) float64 tensor on CPU
@@ -155,7 +155,7 @@ def build_combined_weights(all_labels_gpu: torch.Tensor, all_is_sim: list,
     is_sim_arr = np.array(all_is_sim, dtype=bool)
     labeled_mask = np.arange(n_total) < n_labeled
 
-    # 四类掩码: field_pos, field_neg, sim_pos, sim_neg
+    # Four-class masks: field_pos, field_neg, sim_pos, sim_neg
     field_pos = labeled_mask & ~is_sim_arr & (labels_np >= 0.5)
     field_neg = labeled_mask & ~is_sim_arr & (labels_np < 0.5)
     sim_pos  = labeled_mask &  is_sim_arr & (labels_np >= 0.5)
@@ -166,7 +166,7 @@ def build_combined_weights(all_labels_gpu: torch.Tensor, all_is_sim: list,
     n_fp, n_fn = int(field_pos.sum()), int(field_neg.sum())
     n_sp, n_sn = int(sim_pos.sum()), int(sim_neg.sum())
 
-    # ---- P1 sqrt 软平衡: 现场数据井级加权 ----
+    # ---- P1 sqrt soft balancing: well-level weighting for field data ----
     field_active_cats = int(n_fp > 0) + int(n_fn > 0)
     if field_active_cats > 0:
         cat_w = field_total_w / field_active_cats
@@ -189,7 +189,7 @@ def build_combined_weights(all_labels_gpu: torch.Tensor, all_is_sim: list,
                     indices = well_to_idx[w_name]
                     weights_np[indices] = cat_w * budget / len(indices)
 
-    # ---- 仿真数据: 类内均分 ----
+    # ---- Simulation data: equal split within class ----
     sim_active_cats = int(n_sp > 0) + int(n_sn > 0)
     if sim_active_cats > 0:
         if n_sp > 0:
@@ -197,13 +197,13 @@ def build_combined_weights(all_labels_gpu: torch.Tensor, all_is_sim: list,
         if n_sn > 0:
             weights_np[sim_neg] = simulation_ratio / (sim_active_cats * n_sn)
 
-    # 无标签权重 (仅 active 样本 weight > 0)
+    # Unlabeled weights (only active samples have weight > 0)
     unlabeled_active = ~labeled_mask & (labels_np >= 0)
     n_active = unlabeled_active.sum()
     if n_active > 0 and ramp_weight > 0:
         weights_np[unlabeled_active] = ramp_weight / n_active
 
-    # 类别缺失警告
+    # Warning when a class is missing
     if (field_active_cats == 1 or sim_active_cats == 1) and logger is not None:
         logger.warning(
             f"[Weight] 有标签类别不完整: "
@@ -217,23 +217,23 @@ def build_combined_loader(all_data_gpu, all_labels_gpu, all_is_sim, all_source_n
                           all_domain_ids, n_labeled, pseudo_labels, ramp_weight,
                           simulation_ratio, batch_size, logger=None):
     """
-    构建 GPU 常驻的组合 DataLoader (有标签 + 伪标签无标签)。
+    Build the GPU-resident combined DataLoader (labeled + pseudo-labeled unlabeled).
 
-    每 epoch 调用: 更新无标签伪标签 (原地修改 all_labels_gpu), 重建采样权重。
+    Called each epoch: updates unlabeled pseudo-labels (modifies all_labels_gpu in place), rebuilds sampling weights.
     """
     n_total = len(all_data_gpu)
     device = all_data_gpu.device
 
-    # 1. 更新无标签部分的伪标签 (原地修改, 零拷贝)
+    # 1. Update pseudo-labels for the unlabeled part (in-place modification, zero copy)
     if pseudo_labels is not None and n_total > n_labeled:
         all_labels_gpu[n_labeled:] = pseudo_labels.to(device)
 
-    # 2. 构建采样权重
+    # 2. Build sampling weights
     weights = build_combined_weights(
         all_labels_gpu, all_is_sim, all_source_names,
         n_labeled, ramp_weight, simulation_ratio, logger)
 
-    # 3. 创建 Dataset
+    # 3. Create Dataset
     ds = GPUTensorDataset(
         all_data_gpu, all_labels_gpu,
         source_names=all_source_names,
@@ -254,7 +254,7 @@ def build_combined_loader(all_data_gpu, all_labels_gpu, all_is_sim, all_source_n
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  训练一轮 (V3 风格: 有标签+无标签混合, MC Dropout 伪标签)
+#  Train one epoch (V3 style: labeled + unlabeled mixed, MC Dropout pseudo-labels)
 # ═══════════════════════════════════════════════════════════════════
 
 def train_one_epoch(
@@ -271,13 +271,13 @@ def train_one_epoch(
     logger: logging.Logger = None,
 ) -> dict:
     """
-    执行一轮训练 (有标签 + 伪标签无标签混合)。
+    Run one training epoch (labeled + pseudo-labeled unlabeled mixed).
 
     Args:
-        augmentor: AdvancedNoiseAugmentor, batch 级 GPU 向量化加噪
-        source_names: list[str], 全局所有样本的井名
-        is_simulation: list[bool], 全局所有样本是否仿真
-        grl_lambda: GRL 梯度反转强度
+        augmentor: AdvancedNoiseAugmentor, batch-level GPU vectorized noise augmentation
+        source_names: list[str], well names of all samples globally
+        is_simulation: list[bool], whether each sample globally is simulated
+        grl_lambda: GRL gradient-reversal strength
     """
     model.train()
     total_loss = {}
@@ -290,16 +290,16 @@ def train_one_epoch(
         domain_ids = domain_ids.to(device)
         batch_indices = batch_indices.to(device)
 
-        # batch 级 GPU 噪声增强
+        # Batch-level GPU noise augmentation
         if augmentor is not None:
             data = augmentor.augment(data, training=True)
 
-        # 跳过全 -1 标签的 batch (纯无标签中被排除的样本)
+        # Skip batches with all -1 labels (samples excluded in the pure-unlabeled set)
         valid_mask = labels >= 0
         if valid_mask.sum() < 2:
             continue
 
-        # 前向传播
+        # Forward pass
         outputs = model(data, grl_lambda=grl_lambda)
         log_f_post, log_f_pre, log_R, R_value, confidence = outputs[:5]
         domain_logits = outputs[5] if len(outputs) > 5 else None
@@ -329,7 +329,7 @@ def train_one_epoch(
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  验证 (使用 confidence 作为排序分数)
+#  Validation (using confidence as the ranking score)
 # ═══════════════════════════════════════════════════════════════════
 
 @torch.no_grad()
@@ -339,7 +339,7 @@ def validate_epoch(
     config: TrainConfig,
     logger: logging.Logger,
 ) -> dict:
-    """验证集评估，返回 AUPRC_norm 等指标 — GPU 预加载模式。"""
+    """Validation-set evaluation, returning AUPRC_norm and other metrics — GPU preloading mode."""
     model.eval()
     x_val = gpu_data['x_val']
     y_val = gpu_data['y_val']
@@ -359,7 +359,7 @@ def validate_epoch(
 
         outputs = model(x)
         confidence = outputs[4]  # (B, 1)
-        # 将 confidence ∈ (−1,1) 映射到 [0,1] 用于 AUPRC 计算
+        # Map confidence ∈ (−1,1) to [0,1] for AUPRC computation
         score = (confidence.squeeze(-1) + 1.0) / 2.0
 
         all_conf.append(score.cpu().numpy())
@@ -381,28 +381,28 @@ def validate_epoch(
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  主训练循环
+#  Main training loop
 # ═══════════════════════════════════════════════════════════════════
 
 def main(config: TrainConfig = None):
-    """训练主入口。"""
+    """Main training entry point."""
 
-    # ---- 1. 配置 ----
+    # ---- 1. Configuration ----
     if config is None:
         config = default_config()
     os.makedirs(config.output_dir, exist_ok=True)
 
-    # ---- 2. 固定种子 ----
+    # ---- 2. Fix seed ----
     set_seed(config.seed)
 
-    # ---- 3. 日志 ----
+    # ---- 3. Logging ----
     logger = setup_logging(config.output_dir, config.log_file, config.log_level)
     logger.info('=' * 60)
     logger.info(f'训练启动时间: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}')
     logger.info(f'配置:\n{config}')
     logger.info('=' * 60)
 
-    # ---- 4. 设备 ----
+    # ---- 4. Device ----
     if config.device == 'cuda' and torch.cuda.is_available():
         device = torch.device('cuda')
         logger.info(f'使用 GPU: {torch.cuda.get_device_name(0)}')
@@ -410,7 +410,7 @@ def main(config: TrainConfig = None):
         device = torch.device('cpu')
         logger.info('使用 CPU')
 
-    # ---- 5. 数据预加载到 GPU ----
+    # ---- 5. Preload data to GPU ----
     logger.info('预加载数据到 GPU 显存...')
     gpu_data, data_mb = preload_all_data_to_gpu(config)
     logger.info(f'数据预加载完成! GPU 显存占用: {data_mb:.1f} MB')
@@ -421,33 +421,33 @@ def main(config: TrainConfig = None):
         f'验证样本: {gpu_data["x_val"].shape[0]} | '
         f'域数: {len(gpu_data["domain_map"])}')
 
-    # ---- 5.5 合并有标签+无标签为全局张量 (V3 风格) ----
+    # ---- 5.5 Merge labeled + unlabeled into global tensors (V3 style) ----
     n_labeled = gpu_data['x_train'].shape[0]
     n_unlabeled = gpu_data['x_unlabeled'].shape[0]
     n_total = n_labeled + n_unlabeled
 
-    # 分配全局 GPU 张量
+    # Allocate global GPU tensors
     all_data_gpu = torch.zeros(n_total, 16, 400, device=device)
     all_labels_gpu = torch.zeros(n_total, device=device)
     all_is_sim = list(gpu_data['i_train'].cpu().numpy())   # bool list
     all_source_names = list(gpu_data['s_train'])
     all_domain_ids = list(gpu_data['d_train'].cpu().numpy().astype(int))
 
-    # 填入有标签数据
+    # Fill in labeled data
     all_data_gpu[:n_labeled] = gpu_data['x_train']
     all_labels_gpu[:n_labeled] = gpu_data['y_train']
 
-    # 填入无标签数据 + 构建按井分组
+    # Fill in unlabeled data + build per-well grouping
     unlabeled_by_well = {}
     if n_unlabeled > 0:
         all_data_gpu[n_labeled:] = gpu_data['x_unlabeled']
-        all_labels_gpu[n_labeled:] = -1.0  # 初始标记为无效
+        all_labels_gpu[n_labeled:] = -1.0  # Initially marked invalid
 
         all_is_sim.extend(gpu_data['i_unlabeled'].cpu().numpy().tolist())
         all_source_names.extend(gpu_data['s_unlabeled'])
         all_domain_ids.extend(gpu_data['d_unlabeled'].cpu().numpy().astype(int).tolist())
 
-        # 按井分组 (供 MC Dropout 伪标签生成)
+        # Group by well (for MC Dropout pseudo-label generation)
         groups = {}
         for i in range(n_unlabeled):
             src = gpu_data['s_unlabeled'][i]
@@ -461,7 +461,7 @@ def main(config: TrainConfig = None):
     gpu_gb = n_total * 16 * 400 * 4 / (1024 ** 3)
     logger.info(f'[Data] 全局 GPU 张量: ({n_total}, 16, 400) ≈ {gpu_gb:.2f} GB')
 
-    # ---- 6. 模型初始化 ----
+    # ---- 6. Model initialization ----
     num_domains = config.num_domains if config.use_domain_adversarial else 0
     logger.info(f'初始化模型 (domains={num_domains})...')
 
@@ -482,7 +482,7 @@ def main(config: TrainConfig = None):
     trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
     logger.info(f'模型参数: {total_params:,} (可训练: {trainable_params:,})')
 
-    # ---- 7. 优化器与调度器 ----
+    # ---- 7. Optimizer and scheduler ----
     optimizer = optim.AdamW(
         model.parameters(),
         lr=config.learning_rate,
@@ -502,8 +502,8 @@ def main(config: TrainConfig = None):
     logger.info(f'优化器: AdamW (lr={config.learning_rate}, wd={config.weight_decay})')
     logger.info(f'调度器: {config.scheduler_type} (warmup={warmup_epochs}, T_0={config.T_0})')
 
-    # ---- 8. 噪声增强器 ----
-    # 从 config 读取噪声增强概率参数 (若未设置则回退到默认值)
+    # ---- 8. Noise augmentor ----
+    # Read noise-augmentation probability parameters from config (fall back to defaults if unset)
     augmentor = AdvancedNoiseAugmentor(
         amplitude_noise_prob=getattr(config, 'amplitude_noise_prob', 0.3),
         channel_dropout_prob=getattr(config, 'channel_dropout_prob', 0.2),
@@ -513,7 +513,7 @@ def main(config: TrainConfig = None):
         frequency_masking_prob=getattr(config, 'frequency_masking_prob', 0.2),
     )
 
-    # ---- 9. 损失函数 ----
+    # ---- 9. Loss function ----
     criterion = CombinedLoss(
         lambda_smoothness_pre=config.lambda_smoothness_pre,
         lambda_smoothness_post=config.lambda_smoothness_post,
@@ -526,7 +526,7 @@ def main(config: TrainConfig = None):
         r_soft_cap=config.r_soft_cap,
     )
 
-    # ---- 10. 训练循环 ----
+    # ---- 10. Training loop ----
     best_auprc_norm = -float('inf')
     best_epoch = 0
     patience_counter = 0
@@ -538,7 +538,7 @@ def main(config: TrainConfig = None):
     logger.info(f'开始训练 (epochs={config.epochs}, patience={config.patience})')
     logger.info(f'{"="*60}\n')
 
-    # 构建 epoch 迭代器 (支持进度条)
+    # Build epoch iterator (supports progress bar)
     epoch_iter = range(1, config.epochs + 1)
     pbar = None
     if config.progress_bar:
@@ -549,14 +549,14 @@ def main(config: TrainConfig = None):
     for epoch in epoch_iter:
         t0 = time.time()
 
-        # 当前 LR
+        # Current LR
         current_lr = optimizer.param_groups[0]['lr']
 
-        # ---- Ramp-up 权重 ----
+        # ---- Ramp-up weight ----
         ramp_weight = min(1.0, (epoch - 1) / max(1, config.ramp_epochs)) \
             * config.max_unsup_weight
 
-        # ---- MC Dropout 伪标签更新 ----
+        # ---- MC Dropout pseudo-label update ----
         pseudo_labels = None
         if unlabeled_by_well:
             pseudo_labels, _ = generate_pseudo_labels(
@@ -566,7 +566,7 @@ def main(config: TrainConfig = None):
                 n_forward=config.mc_n_forward,
             )
 
-        # ---- 构建组合 DataLoader ----
+        # ---- Build combined DataLoader ----
         train_loader = build_combined_loader(
             all_data_gpu, all_labels_gpu, all_is_sim, all_source_names,
             all_domain_ids, n_labeled, pseudo_labels,
@@ -574,7 +574,7 @@ def main(config: TrainConfig = None):
             config.batch_size_labeled, logger=logger,
         )
 
-        # ---- 训练 ----
+        # ---- Training ----
         loss_dict = train_one_epoch(
             model, train_loader, criterion, optimizer, device,
             config.grad_clip_norm, augmentor=augmentor,
@@ -584,15 +584,15 @@ def main(config: TrainConfig = None):
             logger=logger,
         )
 
-        # ---- 调度器 ----
+        # ---- Scheduler ----
         scheduler.step()
 
-        # ---- 验证 ----
+        # ---- Validation ----
         val_metrics = validate_epoch(model, gpu_data, config, logger)
         auprc = val_metrics['AUPRC']
         auprc_norm = val_metrics['AUPRC_norm']
 
-        # 记录
+        # Record
         history['train_loss'].append(loss_dict.get('total', 0.0))
         history['val_auprc'].append(auprc)
         history['val_auprc_norm'].append(auprc_norm)
@@ -600,7 +600,7 @@ def main(config: TrainConfig = None):
 
         elapsed = time.time() - t0
 
-        # 日志
+        # Log
         log_parts = [
             f'[Epoch {epoch:3d}/{config.epochs}]',
             f'loss={loss_dict.get("total", 0):.4f}',
@@ -625,7 +625,7 @@ def main(config: TrainConfig = None):
         log_parts.append(f'{elapsed:.1f}s')
         logger.info(' | '.join(log_parts))
 
-        # 更新进度条
+        # Update progress bar
         if pbar is not None:
             pbar.set_postfix({
                 'loss': f"{loss_dict.get('total', 0):.3f}",
@@ -635,7 +635,7 @@ def main(config: TrainConfig = None):
             })
             pbar.update(1)
 
-        # ---- 早停与模型保存 ----
+        # ---- Early stopping and model saving ----
         if auprc_norm > best_auprc_norm:
             best_auprc_norm = auprc_norm
             best_epoch = epoch
@@ -662,20 +662,20 @@ def main(config: TrainConfig = None):
             logger.info(f'\n早停触发! 最优 epoch={best_epoch}, AUPRC_norm={best_auprc_norm:.4f}')
             break
 
-    # 关闭进度条
+    # Close progress bar
     if pbar is not None:
         pbar.close()
 
-    # ---- 11. 训练完成 ----
+    # ---- 11. Training complete ----
     logger.info(f'\n{"="*60}')
     logger.info(f'训练完成! 最优模型: epoch={best_epoch}, AUPRC_norm={best_auprc_norm:.4f}')
     logger.info(f'{"="*60}\n')
 
-    # 加载最优模型
+    # Load best model
     if best_state is not None:
         model.load_state_dict(best_state)
 
-    # 保存历史
+    # Save history
     history_path = os.path.join(config.output_dir, 'train_history.json')
     with open(history_path, 'w') as f:
         json.dump(history, f, indent=2)
@@ -683,7 +683,7 @@ def main(config: TrainConfig = None):
 
     model.eval()
 
-    # ---- 12. 批量评估与绘图 ----
+    # ---- 12. Batch evaluation and plotting ----
     logger.info('开始批量评估现场井段并生成曲线图...')
     plot_dir = os.path.join(config.output_dir, 'plots')
     evaluate_dirs = [
@@ -699,7 +699,7 @@ def main(config: TrainConfig = None):
         logger=logger,
     )
 
-    # ---- 13. 保存配置 ----
+    # ---- 13. Save configuration ----
     config_path = os.path.join(config.output_dir, 'final_config.json')
     config.save(config_path)
     logger.info(f'配置已保存至: {config_path}')
@@ -709,7 +709,7 @@ def main(config: TrainConfig = None):
 
 
 # ═══════════════════════════════════════════════════════════════════
-#  CLI 入口
+#  CLI entry point
 # ═══════════════════════════════════════════════════════════════════
 
 if __name__ == '__main__':

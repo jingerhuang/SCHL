@@ -1,4 +1,4 @@
-#测井信号处理工具
+# Well-log signal processing tool
 #Logging signal processing tool
 import matplotlib.pyplot as plt
 import 时间慢度模块
@@ -15,7 +15,7 @@ def get_包络(data):
     analytic_signal = hilbert(data)
     amplitude_envelope = abs(analytic_signal)
     return amplitude_envelope
-# 定义带通滤波器函数
+# Define the band-pass filter function
 def butter_bandpass(lowcut, highcut, fs, order=5):
     nyq = 0.5 * fs
     low = lowcut / nyq
@@ -24,50 +24,50 @@ def butter_bandpass(lowcut, highcut, fs, order=5):
     return b, a
 
 def butter_bandpass_filter(data, lowcut, highcut, fs, order=5):
-    #lowcut 低截止频率 highcut 高截止频率
+    #lowcut low cutoff frequency, highcut high cutoff frequency
     b, a = butter_bandpass(lowcut, highcut, fs, order=order)
     y = lfilter(b, a, data)
     return y
 
 def getMaxForHz(data, fs):
     """
-    获取数据中强度最大的频率。
+    Get the frequency with the maximum magnitude in the data.
 
-    参数:
-    data (numpy.ndarray): 输入信号数据。
-    fs (float): 采样频率，单位为 Hz。
+    Parameters:
+    data (numpy.ndarray): input signal data.
+    fs (float): sampling frequency in Hz.
 
-    返回:
-    float: 强度最大的频率，单位为 Hz。
+    Returns:
+    float: frequency with the maximum magnitude, in Hz.
     """
-    # 计算傅里叶变换
+    # Compute the Fourier transform
     fft_values = np.fft.fft(data)
-    # 计算频率轴
+    # Compute the frequency axis
     freqs = np.fft.fftfreq(len(data), 1/fs)
-    # 计算频谱的幅度
+    # Compute the spectrum magnitude
     fft_magnitude = np.abs(fft_values)
-    # 找到最大幅度对应的频率索引
+    # Find the frequency index of the maximum magnitude
     max_index = np.argmax(fft_magnitude)
-    # 返回最大幅度对应的频率
+    # Return the frequency of the maximum magnitude
     return abs(freqs[max_index])
 
 def getCenterForHz(data, fs):
     """
-    获取数据中中心频率。
+    Get the center frequency of the data.
 
-    参数:
-    data (numpy.ndarray): 输入信号数据。
-    fs (float): 采样频率，单位为 Hz。
+    Parameters:
+    data (numpy.ndarray): input signal data.
+    fs (float): sampling frequency in Hz.
 
-    返回:
-    float: 中心频率，单位为 Hz。
+    Returns:
+    float: center frequency in Hz.
     """
-    # # 计算傅里叶变换
+    # # Compute the Fourier transform
     # fft_values = np.fft.fft(data)
-    # # 计算频率轴
+    # # Compute the frequency axis
     # freqs = np.fft.fftfreq(len(data), 1/fs)
     fft_values,freqs = time_to_frequency(data,1/fs)
-    # 计算频谱的幅度
+    # Compute the spectrum magnitude
     fft_magnitude = np.abs(fft_values)
     PositiveIndex = np.where(freqs > 0)
     freqs = freqs[PositiveIndex]
@@ -77,21 +77,21 @@ def getCenterForHz(data, fs):
 
 def 包络滤波(data,low:int=0.01):
     包络线 = get_包络(data)
-    # 获取最大值索引
+    # Find the index of the maximum
     max_index = np.argmax(包络线)
-    # 获取低于系数*最大值的索引
+    # Find the indices below factor * maximum
     lower_index = np.where(包络线 < np.max(包络线) *low)[0]
     
     if lower_index.size == 0:
-        # 如果 lower_index 为空，直接返回原始数据
+        # If lower_index is empty, return the original data directly
         return data
     
-    # 找到最大值索引之后的第一个低于阈值的索引
+    # Find the first index below the threshold after the maximum index
     up_index = next((i for i in range(max_index, len(data)) if i in lower_index), max_index)
-    # 找到最大值索引之前的第一个低于阈值的索引
+    # Find the first index below the threshold before the maximum index
     low_index = next((i for i in range(max_index, -1, -1) if i in lower_index), max_index)
     
-    # 使不在范围内的数值归零
+    # Zero out values outside the range
     data[:low_index] = 0
     data[up_index+1:] = 0
     
@@ -105,60 +105,60 @@ from typing import Tuple, Union
 
 def get_Q(startNum: int, endNum: int, timeInterval: float, data: np.ndarray, isShow: bool = False) -> Tuple[float, float]:
     """
-    获取散射波斜率 (用于估算 Q 值)
+    Get the scattered-wave slope (used to estimate the Q value)
     
     Parameters:
     -----------
     startNum : int
-        开始索引
+        start index
     endNum : int
-        结束索引
+        end index
     timeInterval : float
-        时间采样间隔 (dt)
+        time sampling interval (dt)
     data : np.ndarray
-        输入的一维波形数据
+        input 1D waveform data
     isShow : bool
-        是否显示过程图像 (包络的对数曲线及拟合直线)
+        whether to show the process figure (log envelope curve and fitted line)
 
     Returns:
     --------
     slope : float
-        斜率 k (通常为负值，代表衰减率)
+        slope k (usually negative, representing the decay rate)
     intercept : float
-        截距 b
+        intercept b
     """
     
-    # 1. 数据预处理与归一化
+    # 1. Data preprocessing and normalization
     max_val = np.max(np.abs(data))
     if max_val == 0:
         raise ValueError("输入数据全为0，无法计算。")
         
     data_normalized = data / max_val
     
-    # 2. 希尔伯特变换提取包络
+    # 2. Extract the envelope via Hilbert transform
     analytic_signal = hilbert(data_normalized)
     envelope = np.abs(analytic_signal)
     
-    # 3. 截取感兴趣区间
-    # 加一个极小值 eps 防止 log(0) 报错
+    # 3. Crop the range of interest
+    # Add a tiny eps to prevent log(0) errors
     eps = 1e-12 
     envelope_segment = envelope[startNum:endNum]
-    envelope_segment = np.clip(envelope_segment, eps, None) # 确保大于0
+    envelope_segment = np.clip(envelope_segment, eps, None) # ensure values are > 0
     
     log_envelope = np.log(envelope_segment)
     
-    # 4. 构建时间轴
-    # 直接使用 linspace 保证长度严格匹配，避免浮点数误差导致的长度不一
+    # 4. Build the time axis
+    # Use linspace directly to guarantee an exact length match and avoid floating-point length mismatches
     t_start = startNum * timeInterval
     t_end = endNum * timeInterval
     num_points = len(log_envelope)
     time_axis = np.linspace(t_start, t_end, num_points, endpoint=False)
     
-    # 5. 线性回归
-    # slope: 斜率, intercept: 截距
+    # 5. Linear regression
+    # slope: slope, intercept: intercept
     slope, intercept, r_value, p_value, std_err = linregress(time_axis, log_envelope)
     
-    # 6. 可视化 (可选)
+    # 6. Visualization (optional)
     if isShow:
         plt.figure(figsize=(10, 6))
         plt.plot(time_axis, log_envelope, label='Log Envelope Data', alpha=0.6)
@@ -182,7 +182,7 @@ def 能量差距计算(WaveArray0,WaveArray1):
         # print("波形长度一致")
         WaveArray0=np.array(WaveArray0)
         WaveArray1=np.array(WaveArray1)
-        #求包络阵列
+        # Compute the envelope array
         WaveArray0_Envelope=np.abs(signal.hilbert(WaveArray0))
         WaveArray1_Envelope=np.abs(signal.hilbert(WaveArray1))
         # outData=WaveArray1_Envelope-WaveArray0_Envelope
@@ -193,32 +193,32 @@ def show变密度图(地层数据阵列,name,传感器编号,输出文件夹=Non
     for i in range(len(地层数据阵列)):
         图像阵列[-1-i, :] = 地层数据阵列[i].getData(传感器编号)
 
-    # 计算坐标轴标签
+    # Compute the axis labels
     XlabOne = 地层数据阵列[0].getTime()[1] - 地层数据阵列[0].getTime()[0]
     ylabOne = 0.15
     Xlab = np.arange(0, 图像阵列.shape[1] * XlabOne, XlabOne)*2100
     Ylab = np.arange(0, 图像阵列.shape[0] * ylabOne, ylabOne)+3+0.1524*(传感器编号-1)
     Xindex = np.arange(0, 图像阵列.shape[1], 1)
     Yindex = np.arange(0, 图像阵列.shape[0], 1)
-    # 绘制图像
-    plt.figure(figsize=(12, 8))  # 设置图形大小
-    plt.imshow(图像阵列, aspect='auto', cmap='viridis')  # 使用'auto'自适应宽高比；物理场统一 viridis（感知均匀、色盲友好）
-    plt.colorbar(label='能量差距')  # 添加颜色条以表示能量差距的数值
+    # Draw the image
+    plt.figure(figsize=(12, 8))  # Set the figure size
+    plt.imshow(图像阵列, aspect='auto', cmap='viridis')  # Use 'auto' to adapt the aspect ratio; physical fields consistently use viridis (perceptually uniform, colorblind friendly)
+    plt.colorbar(label='能量差距')  # Add a colorbar for the energy difference values
 
-    # 设置X轴标签
-    plt.xticks(Xindex[::100], Xlab[::100],rotation=30)  # 每隔10个时间点显示一个标签，避免标签过于密集
+    # Set the x-axis labels
+    plt.xticks(Xindex[::100], Xlab[::100],rotation=30)  # Show a label every 10 time points to avoid overly dense labels
     plt.xlabel('距离/m')
-    # 设置Y轴标签
-    plt.yticks(Yindex[::-10], Ylab[::10])  # 每隔10个深度点显示一个标签，避免标签过于密集
+    # Set the y-axis labels
+    plt.yticks(Yindex[::-10], Ylab[::10])  # Show a label every 10 depth points to avoid overly dense labels
     plt.ylabel('深度/m')
 
-    # 设置colorbar的范围
+    # Set the colorbar range
     # plt.clim(0.6, 1)
-    # 添加标题
+    # Add the title
     plt.title(f'{name}传感器编号 {传感器编号} 的变密度图像')
     if 输出文件夹 is not None:
         plt.savefig(f'{输出文件夹}/{name}传感器编号 {传感器编号} 的变密度图像.png')
-    # 显示图形
+    # Show the figure
     plt.show()
 
 def show能量差距图像(无缝隙,有缝隙,传感器编号,name,输出文件夹=None,spV=2100,d=0.1524,first=3,endlen=None,overlen=None):
@@ -227,7 +227,7 @@ def show能量差距图像(无缝隙,有缝隙,传感器编号,name,输出文件
         当前深度有缝隙 = 有缝隙[i].getData(传感器编号)
         当前深度无缝隙 = 无缝隙[i].getData(传感器编号)
         图像阵列[-1-i, :] = 能量差距计算(当前深度无缝隙, 当前深度有缝隙)
-     # 计算坐标轴标签
+     # Compute the axis labels
     XlabOne = 有缝隙[0].getTime()[1] - 有缝隙[0].getTime()[0]
     ylabOne = 0.15
     if endlen is not None:
@@ -242,7 +242,7 @@ def show能量差距图像(无缝隙,有缝隙,传感器编号,name,输出文件
         强滤矩阵 = 图像阵列[:,min(图像阵列.shape[1],endDepth+梯度系数):]*0.1
         # print(原始矩阵.shape,缓滤矩阵.shape,强滤矩阵.shape)
         图像阵列 = np.concatenate((原始矩阵,缓滤矩阵,强滤矩阵),axis=1)
-    # 计算坐标轴标签
+    # Compute the axis labels
     if overlen is not None:
         overDepth = int((overlen/spV)/XlabOne)
         # print(overDepth)
@@ -252,49 +252,49 @@ def show能量差距图像(无缝隙,有缝隙,传感器编号,name,输出文件
     Ylab = np.arange(0, 图像阵列.shape[0] * ylabOne, ylabOne)+first+d*(传感器编号-1)
     Xindex = np.arange(0, 图像阵列.shape[1], 1)
     Yindex = np.arange(0, 图像阵列.shape[0], 1)
-    # 绘制图像
-    plt.figure(figsize=(12, 8))  # 设置图形大小
-    plt.imshow(图像阵列, aspect='auto', cmap='viridis')  # 使用'auto'自适应宽高比；物理场统一 viridis（感知均匀、色盲友好）
-    plt.colorbar(label='能量差距')  # 添加颜色条以表示能量差距的数值
+    # Draw the image
+    plt.figure(figsize=(12, 8))  # Set the figure size
+    plt.imshow(图像阵列, aspect='auto', cmap='viridis')  # Use 'auto' to adapt the aspect ratio; physical fields consistently use viridis (perceptually uniform, colorblind friendly)
+    plt.colorbar(label='能量差距')  # Add a colorbar for the energy difference values
 
-    # 设置X轴标签
-    plt.xticks(Xindex[::100], Xlab[::100],rotation=30)  # 每隔10个时间点显示一个标签，避免标签过于密集
+    # Set the x-axis labels
+    plt.xticks(Xindex[::100], Xlab[::100],rotation=30)  # Show a label every 10 time points to avoid overly dense labels
     plt.xlabel('距离/m')
-    # 设置Y轴标签
-    plt.yticks(Yindex[::-10], Ylab[::10])  # 每隔10个深度点显示一个标签，避免标签过于密集
+    # Set the y-axis labels
+    plt.yticks(Yindex[::-10], Ylab[::10])  # Show a label every 10 depth points to avoid overly dense labels
     plt.ylabel('深度/m')
-    # 设置colorbar的范围
+    # Set the colorbar range
     plt.clim(0.4* np.max(缓滤矩阵),1.1*np.max(缓滤矩阵))
-    # 添加标题
+    # Add the title
     plt.title(f'{name}传感器编号 {传感器编号} 的能量差距图像')
     # print(f'{name}传感器编号 {传感器编号} 的能量差距图像')
     if 输出文件夹 is not None:
         plt.savefig(f"{输出文件夹}/{name}传感器编号{传感器编号} 的能量差距图像.png")
-    # 显示图形
+    # Show the figure
     plt.show()
 
-# 生成波动矩阵
+# Generate the fluctuation matrix
 def generate_fluctuation_matrix(original_array, target_correlation):
-    # 计算原矩阵的均值和标准差
+    # Compute the mean and standard deviation of the original matrix
     mean = np.mean(original_array)
     std = np.std(original_array)
     
-    # 生成一个与原矩阵相关的新矩阵
-    # 使用线性组合和随机噪声来控制相关性
-    # np.random.seed(42)  # 确保结果可复现
-    noise = np.random.normal(0, std * 0.2, len(original_array))  # 随机噪声
+    # Generate a new matrix correlated with the original matrix
+    # Control the correlation using a linear combination and random noise
+    # np.random.seed(42)  # Ensure reproducible results
+    noise = np.random.normal(0, std * 0.2, len(original_array))  # random noise
     
-    # 生成波动权重（每个点位的波动大小不同）
+    # Generate fluctuation weights (each point fluctuates by a different amount)
     weights = np.random.uniform(0.5, 1.5, len(original_array))
-    weights = weights / np.sum(weights) * len(weights)  # 归一化权重
+    weights = weights / np.sum(weights) * len(weights)  # normalize weights
     
-    # 构造波动矩阵
+    # Build the fluctuation matrix
     fluctuation_array = original_array + weights * noise
     
-    # 调整相关性
+    # Adjust the correlation
     correlation = np.corrcoef(original_array, fluctuation_array)[0, 1]
     if abs(correlation) < abs(target_correlation):
-        # 如果相关性不足，增加线性组合的权重
+        # If the correlation is insufficient, increase the weight of the linear combination
         alpha = target_correlation / correlation
         fluctuation_array = alpha * fluctuation_array + (1 - alpha) * original_array
     
@@ -302,25 +302,25 @@ def generate_fluctuation_matrix(original_array, target_correlation):
 
 def fk_filter(data, vmax, vmin, fmax, fmin, dt, dx=0.1524):
     """
-    FK滤波函数
+    FK filter function
     
-    参数:
-        data: 输入的二维矩阵数据【幅值=f(时间，传感器)】
-        dt: 采样时间间隔
-        dx: 接收器空间距离
-        vmax: 最大速度
-        vmin: 最小速度
-        fmax: 最大频率
-        fmin: 最小频率
+    Parameters:
+        data: input 2D matrix data [amplitude = f(time, sensor)]
+        dt: sampling time interval
+        dx: spatial distance between receivers
+        vmax: maximum velocity
+        vmin: minimum velocity
+        fmax: maximum frequency
+        fmin: minimum frequency
         
-    返回:
-        经过滤波后的二维矩阵数据
+    Returns:
+        the filtered 2D matrix data
     """
     nt, nx = data.shape
     kx = np.fft.fftfreq(nx, d=dx)
     ft = np.fft.fftshift(np.fft.fftfreq(nt, d=dt))
     
-    # 构建F-K域掩膜
+    # Build the F-K domain mask
     mask = np.zeros((nt, nx), dtype=bool)
     for i in range(nt):
         for j in range(nx):
@@ -329,14 +329,14 @@ def fk_filter(data, vmax, vmin, fmax, fmin, dt, dx=0.1524):
             if fmin <= f <= fmax and vmin <= abs(f / k) <= vmax:
                 mask[i, j] = True
                 
-    # 计算傅里叶变换
+    # Compute the Fourier transform
     fft_data = np.fft.fft2(data)
     fft_data_shifted = np.fft.fftshift(fft_data)
     
-    # 应用掩膜
+    # Apply the mask
     filtered_fft_data_shifted = fft_data_shifted * mask
     
-    # 计算逆傅里叶变换
+    # Compute the inverse Fourier transform
     filtered_fft_data = np.fft.ifftshift(filtered_fft_data_shifted)
     filtered_data = np.fft.ifft2(filtered_fft_data).real
     
@@ -344,7 +344,7 @@ def fk_filter(data, vmax, vmin, fmax, fmin, dt, dx=0.1524):
 
 def getMaxforTime(data,startTime,endTime):
     """
-    获取波形最大值对应的时间点
+    Get the time point corresponding to the waveform maximum
     """
     # maxValue = np.max(data)
     maxIndex = np.argmax(data)
@@ -353,36 +353,36 @@ def getMaxforTime(data,startTime,endTime):
     return TimeList[maxIndex]
 
 def resize_2d_array(arr, new_x_res, new_y_res):
-    # 获取原始数组的尺寸
+    # Get the size of the original array
     original_x_res, original_y_res = arr.shape
     
-    # 创建原始坐标网格
+    # Create the original coordinate grid
     x_original = np.linspace(0, 1, original_x_res)
     y_original = np.linspace(0, 1, original_y_res)
     
-    # 创建新的坐标网格
+    # Create the new coordinate grid
     x_new = np.linspace(0, 1, new_x_res)
     y_new = np.linspace(0, 1, new_y_res)
     
-    # 创建插值器对象
+    # Create the interpolator object
     interpolator = RegularGridInterpolator((x_original, y_original), arr)
     
-    # 构造新的点对进行插值
+    # Build the new point pairs for interpolation
     points = np.array(np.meshgrid(x_new, y_new)).T.reshape(-1, 2)
     
-    # 计算新数组
+    # Compute the new array
     new_arr = interpolator(points).reshape(new_x_res, new_y_res)
     
     return new_arr
 
 def resize_1d_array(arr, new_x_res):
-    # 获取原始数组的尺寸
+    # Get the size of the original array
     original_x_res = len(arr)
     
-    # 创建原始坐标网格
+    # Create the original coordinate grid
     x_original = np.linspace(0, 1, original_x_res)
     
-    # 创建新的坐标网格
+    # Create the new coordinate grid
     x_new = np.linspace(0, 1, new_x_res)
     interpolator = interp1d(x_original, arr)
     new_arr = interpolator(x_new)
@@ -391,59 +391,59 @@ def resize_1d_array(arr, new_x_res):
 
 def getIndex(target_data, data_array):
     """
-    查找目标值在数据数组中的索引
+    Find the index of a target value in a data array
     
-    参数:
-    target_data (float): 要查找的目标值
-    data_array (np.ndarray): 单调递增的数据数组
+    Parameters:
+    target_data (float): the target value to look up
+    data_array (np.ndarray): monotonically increasing data array
     
-    返回:
-    int: 目标值在数组中的索引
+    Returns:
+    int: index of the target value in the array
     """
-    # 检查输入是否为numpy数组
+    # Check whether the input is a numpy array
     if not isinstance(data_array, np.ndarray):
         raise TypeError("data_array 必须是numpy数组")
     
-    # 验证数组是否为单调递增
+    # Verify that the array is monotonically increasing
     if not np.all(np.diff(data_array) >= 0):
         raise ValueError("data_array 必须是单调递增的")
     
-    # 处理边界条件
+    # Handle boundary conditions
     if target_data < data_array[0]:
         return 0
     elif target_data >= data_array[-1]:
         return len(data_array) - 1
     else:
-        # 使用二分法查找合适的索引
+        # Use binary search to find the proper index
         index = np.searchsorted(data_array, target_data, side='right') - 1
         return int(index)
 
 def time_to_frequency(time_domain_data, time_interval, desired_freq_resolution=100):
     """
-    将离散时域数据转换为频域数据
+    Convert discrete time-domain data into frequency-domain data
 
-    参数:
-    time_domain_data: list或numpy数组，离散时域数据
-    time_interval: float，相邻数据点的时间间隔(秒)
-    desired_freq_resolution: float，期望的频域分辨率(频率相邻点的差值，Hz)
+    Parameters:
+    time_domain_data: list or numpy array, discrete time-domain data
+    time_interval: float, time interval between adjacent data points (seconds)
+    desired_freq_resolution: float, desired frequency resolution (difference between adjacent frequency points, Hz)
 
-    返回:
-    freq_domain_data: numpy数组，频域数据（复数形式）
-    freq_axis: numpy数组，对应的频率轴
+    Returns:
+    freq_domain_data: numpy array, frequency-domain data (complex form)
+    freq_axis: numpy array, the corresponding frequency axis
     """
-    # 1. 原始数据参数
+    # 1. Original data parameters
     original_samples = len(time_domain_data)
-    original_sampling_rate = 1 / time_interval  # 采样率
+    original_sampling_rate = 1 / time_interval  # sampling rate
 
-    # 2. 计算所需的FFT点数以满足期望的频率分辨率
-    # 频率分辨率 = 采样率 / FFT点数
-    # FFT点数 = 采样率 / 频率分辨率
+    # 2. Compute the required number of FFT points to meet the desired frequency resolution
+    # frequency resolution = sampling rate / FFT points
+    # FFT points = sampling rate / frequency resolution
     required_fft_points = int(np.ceil(original_sampling_rate / desired_freq_resolution))
 
-    # 确保FFT点数大于等于原始数据长度
+    # Ensure the number of FFT points is at least the original data length
     required_fft_points = max(required_fft_points, original_samples)
 
-    # 3. 补零到所需的FFT点数
+    # 3. Zero-pad to the required number of FFT points
     padded_data = np.pad(
         time_domain_data,
         (0, required_fft_points - original_samples),
@@ -451,16 +451,16 @@ def time_to_frequency(time_domain_data, time_interval, desired_freq_resolution=1
         constant_values=0
     )
 
-    # 4. 执行FFT
-    freq_domain_data = np.fft.fft(padded_data)  # 直接返回复数结果
+    # 4. Perform the FFT
+    freq_domain_data = np.fft.fft(padded_data)  # return the complex result directly
 
-    # 5. 计算频率轴
+    # 5. Compute the frequency axis
     freq_axis = np.fft.fftfreq(required_fft_points, time_interval)
-    # 只取正频率部分
+    # Keep only the positive frequencies
     positive_indices = np.where(freq_axis >= 0)
     freq_domain_data_positive = freq_domain_data[positive_indices]
     freq_axis_positive = freq_axis[positive_indices]
-    # 6. 返回完整的复数频域数据和对应的频率轴
+    # 6. Return the full complex frequency-domain data and the corresponding frequency axis
     return freq_domain_data_positive, freq_axis_positive
 
 
@@ -474,47 +474,47 @@ def getDispersionCurveGraph(dataList,dt,sensor_d,
                             desired_freq_resolution=100,
                             m=10):
     '''
-    计算频散曲线图像
+    Compute the dispersion curve image
     input: dataList,dt
-        dataList: 数据列表，多接收器，从近端接收器到远端接收器
-        dt: 采样时间间隔
-        sensor_d: 接收器间距
-        SD: 加权标准差
-        smax: 最大慢度
-        smin: 最小慢度
-        ds: 慢度分辨率
-        f_max: 最大频率
-        f_min: 最小频率
-        desired_freq_resolution: 频域分辨率(频率相邻点的差值，Hz)
-        m: 加权宽度
-    output: 频散曲线图像矩阵
+        dataList: data list, multiple receivers, from the near receiver to the far receiver
+        dt: sampling time interval
+        sensor_d: spacing between receivers
+        SD: weighted standard deviation
+        smax: maximum slowness
+        smin: minimum slowness
+        ds: slowness resolution
+        f_max: maximum frequency
+        f_min: minimum frequency
+        desired_freq_resolution: frequency resolution (difference between adjacent frequency points, Hz)
+        m: weighting width
+    output: dispersion curve image matrix
     '''
     def wnum(w_Index,f_axis):
-        # 获取w_num对应的索引
+        # Get the index corresponding to w_num
         needW=f_min+(w_Index)*desired_freq_resolution
         num=np.searchsorted(f_axis,needW,side='left')
         return num
     
     def svalue(s_Index):
-        # 获取w_num对应的慢度
+        # Get the slowness corresponding to w_num
         return smin+(s_Index)*ds
     
     def z(w_num,s,f_axis):
-        # 中间系数
+        # Intermediate coefficient
         w=f_axis[w_num]
         return np.exp(complex(0,-1*s*sensor_d*w))
     def lou_up(w_num,s,XList,f_axis):
-        # 频散相干函数_上半
+        # Dispersion coherence function_upper half
         z_value=z(w_num,s,f_axis) 
         return np.abs(np.sum(np.conj(XList[n][w_num])*z_value**(n-1) for n in range(len(XList))))
     
     def lou_down(w_num,XList):
-        # 频散相干函数_下半
+        # Dispersion coherence function_lower half
         N=len(XList)
         return np.sqrt(N*np.sum(np.conj(XList[n][w_num])*XList[n][w_num] for n in range(N)))
     
     def lou(w_num,s,XList,f_axis):
-        # 频散曲线
+        # Dispersion curve
         return lou_up(w_num,s,XList,f_axis)/lou_down(w_num,XList)
 
     def main():
@@ -543,15 +543,15 @@ def getDispersionCurveGraph(dataList,dt,sensor_d,
 
 def cut_data(data, z_Value=0):
     """
-    在数据的(0,n)附近的裁剪掉一个矩阵，便于判断方向
+    Cut away a matrix near (0,n) of the data to help determine direction
     in
-        data: 数据(n,n)
-        z_Value: 覆盖值
+        data: data (n,n)
+        z_Value: overwrite value
     """
-    CLen = max(1, int(len(data)/5))  # 截取长度
-    out_data = np.copy(data)  # 创建数据副本以避免修改原始数据
+    CLen = max(1, int(len(data)/5))  # crop length
+    out_data = np.copy(data)  # create a copy to avoid modifying the original data
     
-    # 在数据的(0,n)附近裁剪，将指定区域覆盖为z_Value
+    # Crop near (0,n) of the data, overwriting the specified region with z_Value
     out_data[:CLen, -CLen:] = z_Value
     
     return out_data
@@ -561,18 +561,18 @@ def get_spectrogram_to_image(data,fs,
                             noverlap = 128,  
                             Target_resolution = 100): 
     '''
-    计算频谱图，与中心频率
+    Compute the spectrogram and the center frequency
     input: 
-        data: 波形数据
-        fs: 采样频率
-        nperseg: 窗长度
-        noverlap: 重叠长度
-        Target_resolution: 目标分辨率
+        data: waveform data
+        fs: sampling frequency
+        nperseg: window length
+        noverlap: overlap length
+        Target_resolution: target resolution
     output: 
-        show_data: 频谱图矩阵
-        f_axis: 频率轴y轴
-        t_axis: 时间轴x轴
-        center_frequency: 中心频率
+        show_data: spectrogram matrix
+        f_axis: frequency axis (y-axis)
+        t_axis: time axis (x-axis)
+        center_frequency: center frequency
     '''
     n = math.ceil(math.log2(fs/Target_resolution))
     nfft = 2**n  
@@ -584,9 +584,9 @@ def get_spectrogram_to_image(data,fs,
     center_frequency = np.zeros(len(t))
     Sxx = np.abs(Sxx)
     for i in range(len(t)):
-        numerator = np.sum(f * Sxx[:, i])  # 分子：加权和 * df
-        denominator = np.sum(Sxx[:, i])    # 分母：总功率 * df
-        fc_i = numerator / denominator  # 中心频率
+        numerator = np.sum(f * Sxx[:, i])  # numerator: weighted sum * df
+        denominator = np.sum(Sxx[:, i])    # denominator: total power * df
+        fc_i = numerator / denominator  # center frequency
         center_frequency[i] = fc_i
     center_frequency = np.convolve(center_frequency, np.ones(50)/50, mode='same')
     return Sxx,f,t,center_frequency

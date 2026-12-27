@@ -3,43 +3,43 @@ import os
 import re
 import shutil
 
-# 路径配置
+# Path configuration
 script_dir = r"data\toow"
 
 inFilePath = r"data\仿真输入"
-outDir = script_dir  # 输出到 ./仿真参数获取 文件夹下
+outDir = script_dir  # Output into the ./仿真参数获取 folder
 
 
 def parse_label_to_filename(label: str) -> str:
     """
-    将目录标签解析为输出文件名。
-    例：
+    Parse a directory label into an output file name.
+    Examples:
       "多层煤岩无裂隙"           -> "多层煤岩_0_0_0.txt"
       "多层煤岩带裂隙7.5_20.5_90" -> "多层煤岩_7.5_20.5_90.txt"
     """
     if "无裂隙" in label:
-        # 提取岩性名称（"无裂隙"之前的部分）
+        # Extract the lithology name (the part before "无裂隙")
         lithology = label.replace("无裂隙", "")
         return f"{lithology}_0_0_0.txt"
 
-    # 匹配 "带裂隙" 后面的参数，如 "7.5_20.5_90"
+    # Match the parameters after "带裂隙", e.g. "7.5_20.5_90"
     match = re.match(r'(.+?)带裂隙(.+)', label)
     if match:
         lithology = match.group(1)  # e.g. "多层煤岩"
         params = match.group(2)     # e.g. "7.5_20.5_90"
         return f"{lithology}_{params}.txt"
 
-    # 兜底：直接使用原标签
+    # Fallback: use the original label directly
     return f"{label}.txt"
 
 
 def extract_label_from_path(file_path: str, base_path: str) -> str:
     """
-    从完整路径中逐级查找匹配标签特征的目录名。
-    标签特征：包含"带裂隙"或"无裂隙"。
-    例：
+    Walk through the full path to find the directory name that matches the label pattern.
+    Label pattern: contains "带裂隙" or "无裂隙".
+    Example:
       .../密度变化阵列/多层煤岩带裂隙7.5_20.5_90/Console1/too_w.txt
-      -> 返回 "多层煤岩带裂隙7.5_20.5_90"
+      -> returns "多层煤岩带裂隙7.5_20.5_90"
     """
     rel = os.path.relpath(file_path, base_path)
     parts = rel.split(os.sep)

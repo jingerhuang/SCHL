@@ -15,33 +15,33 @@ from seismic.seismic_class import seismicData
 
 def parse_deep_config(deep_config: dict) -> dict:
     """
-    解析 deep.json 配置，统一返回 per-CSV 格式。
+    Parse the deep.json config and always return the per-CSV format.
 
-    兼容三种格式:
-    1. 最旧: {"fractures": [[start, end], ...]}  → 全局共享
-    2. per-azimuth: {"fractures": {"0": [...], ...}}  → 转为全局共享
-    3. per-CSV: {"fractures": {"SEG001": [...], ...}}  → 直接使用
+    Supports three formats:
+    1. oldest: {"fractures": [[start, end], ...]}  -> shared globally
+    2. per-azimuth: {"fractures": {"0": [...], ...}}  -> converted to shared globally
+    3. per-CSV: {"fractures": {"SEG001": [...], ...}}  -> used directly
 
-    返回: {csv_key: [(start, end, feather), ...], ...}
-          特殊键 "__all__" 表示全局共享段
+    Returns: {csv_key: [(start, end, feather), ...], ...}
+          The special key "__all__" denotes globally shared segments
     """
     fractures = deep_config.get('fractures', {})
     if not fractures:
         return {}
 
-    # 旧格式: list of [start, end] — 全局标注
+    # Old format: list of [start, end] — global annotation
     if isinstance(fractures, list):
         segments = [(float(s[0]), float(s[1]), 1.0) for s in fractures]
         return {'__all__': segments}
 
-    # dict 格式
+    # dict format
     if isinstance(fractures, dict):
-        # 检测是否为 per-azimuth 格式（key 为 "0"~"7"）
+        # Detect whether this is the per-azimuth format (keys "0"~"7")
         az_keys = {str(i) for i in range(8)}
         is_azimuth = az_keys & set(fractures.keys())
 
         if is_azimuth:
-            # per-azimuth 格式 → 合并为全局段
+            # per-azimuth format -> merge into global segments
             all_segs = []
             for az_str in fractures:
                 for s in fractures[az_str]:
@@ -53,7 +53,7 @@ def parse_deep_config(deep_config: dict) -> dict:
                                          float(s.get('feather', 1.0))))
             return {'__all__': all_segs}
 
-        # per-CSV 格式: {"SEG001": [...], ...}
+        # per-CSV format: {"SEG001": [...], ...}
         result = {}
         for csv_key, segs_raw in fractures.items():
             if csv_key.startswith('__'):
@@ -74,17 +74,17 @@ def parse_deep_config(deep_config: dict) -> dict:
 
 def parse_usable_segments(deep_config: dict) -> dict:
     """
-    解析 deep.json 中的可用段配置。
+    Parse the usable segment configuration in deep.json.
 
-    返回: {csv_key: [(start, end), ...], ...}
-          特殊键 "__all__" 表示全局可用段
+    Returns: {csv_key: [(start, end), ...], ...}
+          The special key "__all__" denotes globally usable segments
     """
     usable = deep_config.get('usable_segments', {})
     if not usable:
         return {}
 
     if isinstance(usable, list):
-        # 旧格式: 全局可用段列表
+        # Old format: global list of usable segments
         segs = [(float(s[0]), float(s[1])) for s in usable]
         return {'__all__': segs}
 
@@ -106,11 +106,11 @@ def parse_usable_segments(deep_config: dict) -> dict:
 
 def is_in_usable_range(deep: float, usable_segs: list) -> bool:
     """
-    检查深度是否在任意一个可用段范围内。
-    如果 usable_segs 为空，则默认全部可用。
+    Check whether a depth lies within any usable segment.
+    If usable_segs is empty, all depths are usable by default.
     """
     if not usable_segs:
-        return True  # 没设可用段 → 全深度可用
+        return True  # No usable segments set -> all depths usable
     for start, end in usable_segs:
         if start - 1e-9 <= deep <= end + 1e-9:
             return True
@@ -120,16 +120,16 @@ def is_in_usable_range(deep: float, usable_segs: list) -> bool:
 class xtfClass:
     def __init__(self,path):
         allDatas = pd.read_csv(path)
-        #第一列为深度
+        # The first column is depth
         self.deeplist = allDatas.iloc[:,0]
         data: pd.DataFrame = allDatas.iloc[:,1:]
-        # 改变格式，每一行都变为8*400的二维矩阵，整体形成一个三维矩阵
+        # Reshape: each row becomes an 8*400 2D matrix, forming a 3D array overall
         self.data = data.values.reshape(len(data),8,400)
 
     def get_data(self,index=None):
         """
-        获取数据
-        index:数据索引，如果为None则随机获取
+        Get data
+        index: data index; picked randomly if None
         """
         if index is None:
             index = random.randint(0,len(self.data)-1)
@@ -139,17 +139,17 @@ class xtfClass:
 
     def cut(self, start, end):
         """
-        切割数据
-        start:开始索引
-        end:结束索引
+        Slice the data
+        start: start index
+        end: end index
         """
         self.data = self.data[start:end]
         self.deeplist = self.deeplist[start:end]
 
     def deep_index(self, deep):
         """
-        获取深度索引
-        deep:深度
+        Get the depth index
+        deep: depth value
         """
         if deep < self.deeplist.iloc[0]:
             return 0
@@ -161,9 +161,9 @@ class xtfClass:
 
 def extract_csv_pair_key(filename: str) -> str:
     """
-    从文件名提取 CSV 配对键。
-    例: '压后_SEG001.csv' → 'SEG001'
-         '压后_WV23XX_1.csv' → 'WV23XX_1'
+    Extract the CSV pairing key from a file name.
+    Example: '压后_SEG001.csv' -> 'SEG001'
+             '压后_WV23XX_1.csv' -> 'WV23XX_1'
     """
     for prefix in ('压后_', '压前_'):
         if filename.startswith(prefix):
@@ -173,11 +173,11 @@ def extract_csv_pair_key(filename: str) -> str:
 
 def is_fracture_function_per_csv(segments: list):
     """
-    根据 per-CSV 标注段生成压裂程度计算函数 (单值标签)。
+    Build a fracture degree function (single scalar label) from per-CSV annotated segments.
 
     segments: [(start, end, feather), ...]
 
-    返回函数: 输入深度，返回 0~1 的压裂程度 (float)
+    Returns a function: takes a depth, returns the fracture degree 0~1 (float)
     """
     sorted_segs = sorted(segments, key=lambda x: x[0])
 
@@ -200,11 +200,11 @@ def is_fracture_function_per_csv(segments: list):
 
 def is_fracture_function_per_azimuth(per_azimuth_segments: dict):
     """
-    根据 per-azimuth 标注生成压裂程度计算函数 (保留向后兼容)。
+    Build a fracture degree function from per-azimuth annotations (kept for backward compatibility).
 
     per_azimuth_segments: {az_idx: [(start, end, feather), ...], ...}
 
-    返回函数: 输入深度，返回 (8,) 形状的 numpy 数组，每个元素为 0~1 的压裂程度
+    Returns a function: takes a depth, returns an (8,) numpy array where each element is the fracture degree 0~1
     """
     az_funcs = []
     for az in range(8):
@@ -232,10 +232,10 @@ def is_fracture_function_per_azimuth(per_azimuth_segments: dict):
 
 def is_fracture_function(fractureList: list=[], transition_width: float=1):
     """
-    生成压裂程度计算函数（旧格式，保持向后兼容）。
-    fractureList: 压裂段列表 [(start, end), ...]
-    transition_width: 羽化范围宽度
-    返回函数: 输入深度，返回 0~1 的压裂程度值
+    Build a fracture degree function (old format, kept for backward compatibility).
+    fractureList: list of fracture segments [(start, end), ...]
+    transition_width: width of the feathering zone
+    Returns a function: takes a depth, returns the fracture degree 0~1
     """
     if not fractureList:
         def no_fracture(deep):
@@ -260,13 +260,13 @@ def is_fracture_function(fractureList: list=[], transition_width: float=1):
 
 OS_MAIN = '主方向'
 OS_SUB = '副方向'
-CHUNK_SIZE = 100 * 10000  # 100万条触发一次保存
+CHUNK_SIZE = 100 * 10000  # Flush once 1,000,000 records are reached
 
 
 def _normalize_rowwise(data: np.ndarray) -> np.ndarray:
-    """以整个 8×400 矩阵的最高绝对值归一化到 [-1, 1]。
+    """Normalize the whole 8x400 matrix to [-1, 1] by its maximum absolute value.
 
-    保留通道间振幅对比关系，压前/压后各自独立归一化以保留跨域振幅差异。
+    Preserves amplitude contrast between channels; pre/post are normalized independently to keep cross-domain amplitude differences.
     """
     max_abs = np.max(np.abs(data))
     if max_abs < 1e-10:
@@ -276,7 +276,7 @@ def _normalize_rowwise(data: np.ndarray) -> np.ndarray:
 
 def _maybe_flush(accumulator: list, out_dir: str, prefix: str,
                  counter: list, max_size: int = CHUNK_SIZE):
-    """累加器超限时保存到 npy 并清空，counter[0] 自增"""
+    """Save the accumulator to npy and clear it when it exceeds the limit; counter[0] is incremented"""
     if len(accumulator) > max_size:
         path = os.path.join(out_dir, f'{prefix}_{counter[0]}.npy')
         np.save(path, np.array(accumulator, dtype=object), allow_pickle=True)
@@ -285,7 +285,7 @@ def _maybe_flush(accumulator: list, out_dir: str, prefix: str,
 
 
 def _flush_remainder(accumulator: list, out_dir: str, prefix: str, counter: list):
-    """保存累加器中的剩余数据"""
+    """Save the remaining data in the accumulator"""
     if accumulator:
         path = os.path.join(out_dir, f'{prefix}_{counter[0]}.npy')
         np.save(path, np.array(accumulator, dtype=object), allow_pickle=True)
@@ -294,10 +294,10 @@ def main():
     outDir = r'..\data\preprocess\field'
     os.makedirs(outDir, exist_ok=True)
 
-    # 获取所有目录和文件列表
+    # Get the list of all directories
     dirs = os.listdir(r'..\data\field')
 
-    # 为每个目录单独处理并保存
+    # Process and save each directory separately
     for dir in tqdm(dirs, desc='处理目录', unit='dir'):
         dir_out_data_main = []
         dir_out_data_sub = []
@@ -313,7 +313,7 @@ def main():
 
         deepConfig = json.load(open(deep_config_path))
 
-        # 解析 per-CSV 标注
+        # Parse the per-CSV annotations
         per_csv_segments = parse_deep_config(deepConfig)
         all_segs = per_csv_segments.get('__all__', [])
         total_segments = sum(len(v) for v in per_csv_segments.values())
@@ -336,10 +336,10 @@ def main():
 
         files = os.listdir(os.path.join(r'..\data\field', dir))
         for file in tqdm(files, desc=f'处理文件 ({dir})', unit='file', leave=False):
-            # 跳过以.开头的隐藏文件
+            # Skip hidden files starting with .
             if file.startswith('.'):
                 continue
-            # 判断是否为主方向(XX)
+            # Check whether this is the main direction (XX)
             is_xx = ("xx" in file.lower())
             if file.endswith('.csv') and file.startswith('压后') and not file.startswith('.'):
                 pair_key = extract_csv_pair_key(file)
@@ -353,7 +353,7 @@ def main():
                 print(f"  压后数据深度范围: [{YH_Data.deeplist.iloc[0]:.3f}, {YH_Data.deeplist.iloc[-1]:.3f}] (共{len(YH_Data.deeplist)}个深度点)")
                 print(f"  重叠深度范围: [{com_start:.3f}, {com_end:.3f}]")
                 
-                # 检查是否有重叠范围
+                # Check whether there is an overlapping range
                 if com_start >= com_end:
                     print(f"警告: {file} 压前压后数据无重叠深度范围，跳过")
                     continue
@@ -361,25 +361,25 @@ def main():
                 YQ_Data.cut(YQ_Data.deep_index(com_start), YQ_Data.deep_index(com_end) + 1)
                 YH_Data.cut(YH_Data.deep_index(com_start), YH_Data.deep_index(com_end) + 1)
                 
-                # 使用两者中较小的长度，确保不会越界
+                # Use the smaller length of the two to avoid out-of-range access
                 min_len = min(len(YQ_Data.data), len(YH_Data.data))
                 if min_len == 0:
                     print(f"警告: {file} 切割后数据为空，跳过")
                     continue
                 
-                # 查找该 CSV 配对的标注段
+                # Find the annotated segments for this CSV pair
                 csv_segments = per_csv_segments.get(pair_key, [])
                 if not csv_segments and all_segs:
-                    csv_segments = all_segs  # 回退到全局段
+                    csv_segments = all_segs  # Fall back to the global segments
                 get_fracture_degree = is_fracture_function_per_csv(csv_segments)
 
-                # 查找该 CSV 配对的可用段
+                # Find the usable segments for this CSV pair
                 per_csv_usable = parse_usable_segments(deepConfig)
                 all_usable = per_csv_usable.get('__all__', [])
                 csv_usable = per_csv_usable.get(pair_key, [])
                 if not csv_usable and all_usable:
-                    csv_usable = all_usable  # 回退到全局可用段
-                usable_segs_for_check = csv_usable  # 传给 is_in_usable_range
+                    csv_usable = all_usable  # Fall back to the global usable segments
+                usable_segs_for_check = csv_usable  # Passed to is_in_usable_range
 
                 if csv_segments:
                     print(f"  配对键: {pair_key} → {len(csv_segments)}个标注段", end="")
@@ -390,22 +390,22 @@ def main():
                 if csv_segments or csv_usable:
                     print()
 
-                skipped_unusable = 0      # 因不可用段跳过的数据点数
+                skipped_unusable = 0      # Number of data points skipped due to unusable ranges
 
                 if is_xx:
-                    # 主方向(XX): 计算压裂标签，存储 [压前数据, 压后数据, 压裂标签]
-                    fracture_depths = []      # degree==1.0 (核心区)
-                    feather_depths = []       # 0<degree<1.0 (羽化区)
-                    non_fracture_depths = []  # degree==0.0 (非压裂区)
+                    # Main direction (XX): compute the fracture label, store [pre data, post data, fracture label]
+                    fracture_depths = []      # degree==1.0 (core zone)
+                    feather_depths = []       # 0<degree<1.0 (feathering zone)
+                    non_fracture_depths = []  # degree==0.0 (non-fractured zone)
                     for i in tqdm(range(min_len), desc=f'处理数据 ({file})', unit='sample', leave=False):
                         deep = YQ_Data.deeplist.iloc[i]
 
-                        # 可用段过滤: 设了可用段则必须在范围内
+                        # Usable-range filter: if usable segments are set, the depth must be inside them
                         if not is_in_usable_range(deep, usable_segs_for_check):
                             skipped_unusable += 1
                             continue
 
-                        # 计算 per-CSV 压裂程度 (单值)
+                        # Compute the per-CSV fracture degree (scalar)
                         aggregated_label = get_fracture_degree(deep)
 
                         if aggregated_label == 1.0:
@@ -419,7 +419,7 @@ def main():
                         yh_normalized = _normalize_rowwise(YH_Data.data[i])
                         dir_out_data_main.append([yq_normalized, yh_normalized, aggregated_label])
 
-                    # 打印三类标签的深度信息和统计
+                    # Print depth info and statistics for the three label classes
                     total = len(fracture_depths) + len(feather_depths) + len(non_fracture_depths)
                     if total == 0:
                         continue
@@ -439,12 +439,12 @@ def main():
                     else:
                         print()
                 else:
-                    # 副方向: 不计算标签，仅存储 [压前数据, 压后数据]
+                    # Secondary direction: no label, store only [pre data, post data]
                     sample_count = 0
                     for i in tqdm(range(min_len), desc=f'处理数据 ({file})', unit='sample', leave=False):
                         deep = YQ_Data.deeplist.iloc[i]
 
-                        # 可用段过滤: 设了可用段则必须在范围内
+                        # Usable-range filter: if usable segments are set, the depth must be inside them
                         if not is_in_usable_range(deep, usable_segs_for_check):
                             skipped_unusable += 1
                             continue
@@ -462,7 +462,7 @@ def main():
 
             _maybe_flush(dir_out_data_main, outDir, f'{dir}_{OS_MAIN}', dir_file_num_main)
             _maybe_flush(dir_out_data_sub, outDir, f'{dir}_{OS_SUB}', dir_file_num_sub)
-        # 保存剩余数据
+        # Save the remaining data
         _flush_remainder(dir_out_data_main, outDir, f'{dir}_{OS_MAIN}', dir_file_num_main)
         _flush_remainder(dir_out_data_sub, outDir, f'{dir}_{OS_SUB}', dir_file_num_sub)
 if __name__ == '__main__':
