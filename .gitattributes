@@ -1,0 +1,6 @@
+# Normalise line endings to LF for all text files.
+* text=auto eol=lf
+*.ipynb text eol=lf
+*.png binary
+*.pdf binary
+*.pth binary

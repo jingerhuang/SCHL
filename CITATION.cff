@@ -11,17 +11,19 @@ authors:
     given-names: "Fantong"
   - family-names: "Wen"
     given-names: "Yuyao"
-  - family-names: "Wang"
-    given-names: "Xiongwei"
-  - family-names: "Luo"
-    given-names: "Mingzhang"
+  - family-names: "Zhang"
+    given-names: "Xinyu"
+  - family-names: "Huang"
+    given-names: "Qi'an"
+  - family-names: "Zhang"
+    given-names: "Shihan"
   - family-names: "Hei"
     given-names: "Chuang"
 contact:
   - family-names: "Li"
     given-names: "Yuhao"
     email: "liyuhao2024@163.com"
-license: CC-BY-NC-ND-4.0
+license: MIT
 repository-code: "https://github.com/jingerhuang/SCHL"
 url: "https://github.com/jingerhuang/SCHL"
 keywords:
@@ -35,8 +37,8 @@ keywords:
   - domain-adversarial-learning
   - hydraulic-fracturing-evaluation
   - integrated-gradients
-version: "1.0"
-date-released: "2026-09-22"
+version: "1.1"
+date-released: "2026-12-27"
 preferred-citation:
   type: article
   title: "Semi-supervised contrastive learning for formation heterogeneity characterization from dipole acoustic logging"
@@ -48,9 +50,11 @@ preferred-citation:
       given-names: "Fantong"
     - family-names: "Wen"
       given-names: "Yuyao"
-    - family-names: "Wang"
-      given-names: "Xiongwei"
-    - family-names: "Luo"
-      given-names: "Mingzhang"
+    - family-names: "Zhang"
+      given-names: "Xinyu"
+    - family-names: "Huang"
+      given-names: "Qi'an"
+    - family-names: "Zhang"
+      given-names: "Shihan"
     - family-names: "Hei"
       given-names: "Chuang"

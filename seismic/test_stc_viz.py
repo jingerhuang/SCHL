@@ -1,6 +1,6 @@
 """
 STC 管道可视化测试
-输入: datas/preprocess/simulation/煤岩_水/煤岩_水_0.1.npy (8x400)
+输入: data/preprocess/simulation/煤岩_水/煤岩_水_0.1.npy (8x400)
 """
 import numpy as np
 import matplotlib.pyplot as plt
@@ -19,7 +19,7 @@ from visualization.palette import COLORMAPS
 
 # ---- 加载数据 ----
 DATA_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)),
-                         'datas', 'preprocess', 'simulation', '煤岩_水', '煤岩_水_0.1.npy')
+                         'data', 'preprocess', 'simulation', '煤岩_水', '煤岩_水_0.1.npy')
 data = np.load(DATA_PATH)  # (8, 400)
 dt = 0.000036
 time = np.arange(400) * dt

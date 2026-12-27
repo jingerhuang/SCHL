@@ -39,7 +39,8 @@ from mpl_toolkits.axes_grid1 import make_axes_locatable
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from v1.model import PhysicsGuidedSiameseNet
+from pgsn.model import PhysicsGuidedSiameseNet
+from pgsn.compat import load_checkpoint
 
 # ---------- 全局绘图配置 (Petroleum Science 期刊风格) ----------
 plt.rcParams.update({
@@ -94,7 +95,7 @@ FEATURE_LINEWIDTH = 0.7  # 期刊多曲线叠放: 细线区分曲线, 同时保�
 
 def load_model(ckpt_path: str, device: torch.device):
     """从训练好的 checkpoint 构建模型并加载权重。"""
-    ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+    ckpt = load_checkpoint(ckpt_path, device=device)
     cfg = ckpt['config']
     num_domains = cfg.num_domains if cfg.use_domain_adversarial else 0
 
@@ -575,9 +576,9 @@ def plot_output_summary(feats, outputs, save_path):
 
 def main():
     parser = argparse.ArgumentParser(description='模型各层输出可视化 (label=1 真实数据)')
-    parser.add_argument('--ckpt', default=os.path.join(ROOT, 'v1', 'outputs',
+    parser.add_argument('--ckpt', default=os.path.join(ROOT, 'pgsn', 'outputs',
                         'best_model.pth'), help='模型权重路径')
-    parser.add_argument('--npy', default=os.path.join(ROOT, 'datas', 'preprocess',
+    parser.add_argument('--npy', default=os.path.join(ROOT, 'data', 'preprocess',
                         'field'),
                         help='有标签现场数据 .npy 文件或目录 '
                              '(目录时自动选首个有标签文件)')

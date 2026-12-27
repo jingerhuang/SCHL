@@ -1,9 +1,9 @@
 """
 AUPRC 含义示意图（基于真实模型评估数据）
 =========================================
-复现 `v1/evaluate.py` 的真实评估流程：加载训练得到的最优模型
-(`v1/outputs/best_model.pth`)，对真实现场井段样本
-(`v1/Data/validateDatas/` 中带标签的 .npy 数据) 做前向推理，
+复现 `pgsn/evaluate.py` 的真实评估流程：加载训练得到的最优模型
+(`pgsn/outputs/best_model.pth`)，对真实现场井段样本
+(`data/validateDatas/` 中带标签的 .npy 数据) 做前向推理，
 获得模型预测分数与真实标签，计算一条真实的 Precision-Recall 曲线
 与 AUPRC，并绘制一张解释 AUPRC 含义的示意图：
 
@@ -47,12 +47,13 @@ import matplotlib.patches as mpatches
 from matplotlib.lines import Line2D
 from sklearn.metrics import precision_recall_curve, average_precision_score
 
-# 项目根目录加入 path, 以便导入 v1 模块
+# 项目根目录加入 path, 以便导入 pgsn 模块
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from v1.model import PhysicsGuidedSiameseNet
-from v1.config import TrainConfig
+from pgsn.model import PhysicsGuidedSiameseNet
+from pgsn.compat import load_checkpoint
+from pgsn.config import TrainConfig
 
 # ---------- 全局绘图配置 (期刊风格: Times New Roman / 刻度朝内 / 600 dpi) ----------
 plt.rcParams.update({
@@ -86,18 +87,18 @@ BASELINE_COLOR = '#D55E00'  # 随机基线: 朱红
 GAIN_COLOR = '#E69F00'      # 基线以上增幅色带: 橙 (Okabe-Ito)
 NEG_COLOR = '#999999'       # 负样本散点: 中灰
 
-CKPT_PATH = os.path.join(ROOT, 'v1', 'outputs', 'best_model.pth')
-VAL_DIR = os.path.join(ROOT, 'v1', 'Data', 'validateDatas')
+CKPT_PATH = os.path.join(ROOT, 'pgsn', 'outputs', 'best_model.pth')
+VAL_DIR = os.path.join(ROOT, 'data', 'validateDatas')
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                        'outputs', 'auprc_illustration')
 CACHE_PATH = os.path.join(OUT_DIR, 'auprc_eval_cache.npz')
 
 
 def load_model(device):
-    """加载 v1 训练保存的最优模型 (含配置)。"""
-    ckpt = torch.load(CKPT_PATH, map_location=device, weights_only=False)
+    """加载 pgsn 训练保存的最优模型 (含配置)。"""
+    ckpt = load_checkpoint(CKPT_PATH, device=device)
     cfg = ckpt.get('config') or TrainConfig.load(
-        os.path.join(ROOT, 'v1', 'outputs', 'final_config.json'))
+        os.path.join(ROOT, 'pgsn', 'outputs', 'final_config.json'))
     num_domains = cfg.num_domains if cfg.use_domain_adversarial else 0
     model = PhysicsGuidedSiameseNet(
         encoder_dim=cfg.encoder_dim,
@@ -139,7 +140,7 @@ def select_evaluation_file():
 
 
 def run_inference(model, pre, post, labels, device, batch_size=128):
-    """与 v1/evaluate.py 一致的推理: score = (confidence + 1) / 2。"""
+    """与 pgsn/evaluate.py 一致的推理: score = (confidence + 1) / 2。"""
     scores = []
     n = len(pre)
     with torch.no_grad():

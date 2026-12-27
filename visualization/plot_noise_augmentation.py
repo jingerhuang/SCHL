@@ -2,8 +2,8 @@
 噪声增强波形可视化（单张 2x6 竖排汇总图）
 ==========================================
 使用 `seismic/seismic_class.py` 加载仿真波形数据
-(`datas/simulation/砂岩_地层水_1.0.csv`)，按 `v1/config.py` 的配置调用
-`v1/noise_augmentation.py` 中的噪声增强模块分别加噪，
+(`data/simulation/砂岩_地层水_1.0.csv`)，按 `pgsn/config.py` 的配置调用
+`pgsn/noise_augmentation.py` 中的噪声增强模块分别加噪，
 仅取第一通道，全部子图汇总到一张 2x6 竖排图中：
 
   - 第 0 排：左 = 原始波形（第一通道），右 = 图例（黑 = 原始，红 = 加噪后）；
@@ -17,7 +17,7 @@
 示意性显示优化（针对训练级增强强度肉眼难辨的问题）：
   - 左列波形子图使用完整 0-8 ms 时窗并顶满首尾边框；
   - USE_DEMO_INTENSITY=True 时放大增强强度仅供示意
-    （概率参数仍取自 v1/config.py；置 False 恢复模块默认训练强度）。
+    （概率参数仍取自 pgsn/config.py；置 False 恢复模块默认训练强度）。
 
 输出: `visualization/outputs/noise_augmentation/fig_noise_augmentation_panel`
     - .tif : 600 dpi, LZW 压缩（期刊投稿用, Times New Roman 字体）
@@ -37,13 +37,13 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
-# 项目根目录加入 path, 以便导入 v1 / seismic 模块
+# 项目根目录加入 path, 以便导入 pgsn / seismic 模块
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from seismic.seismic_class import seismicData
-from v1.noise_augmentation import AdvancedNoiseAugmentor
-from v1.config import TrainConfig
+from pgsn.noise_augmentation import AdvancedNoiseAugmentor
+from pgsn.config import TrainConfig
 
 # ---------- 全局绘图配置 (期刊风格: Times New Roman / 刻度朝内 / 600 dpi) ----------
 # 图幅约 7.2 in 宽，字号按此宽度标定，保证图与文字的尺寸关系
@@ -79,7 +79,7 @@ NOISY_COLOR = 'red'
 CH = 0                      # 全部子图仅使用第一通道
 ZOOM_HALF_MS = 0.2        # 时域放大图半时窗 (ms)，各行共用同一时窗
 
-DATA_CSV = os.path.join(ROOT, 'datas', 'simulation', '砂岩_地层水_1.0.csv')
+DATA_CSV = os.path.join(ROOT, 'data', 'simulation', '砂岩_地层水_1.0.csv')
 OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                        'outputs', 'noise_augmentation')
 
@@ -119,7 +119,7 @@ def load_waveform_tensor(csv_path, device):
 
 
 def build_augmentor(cfg, demo=USE_DEMO_INTENSITY):
-    """按 v1/config.py 的噪声概率参数构造增强器。
+    """按 pgsn/config.py 的噪声概率参数构造增强器。
 
     demo=True 时放大强度参数仅供示意（见 DEMO_INTENSITY）；
     demo=False 使用模块默认的训练级强度。

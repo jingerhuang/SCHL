@@ -514,6 +514,6 @@ def read_csvForXtf(fileName,DataCutNum,timeInterval) ->list[(float,seismicData)]
 
 if __name__ == '__main__':
     # 创建一个Seismic对象
-    sd = seismicData(r"datas\simulation\砂岩_水_0.0.csv")
+    sd = seismicData(r"data\simulation\砂岩_水_0.0.csv")
     # sd.show_Dispersion(d=0.15, V_max=4000, V_min=1000, W_max=6000, W_min=0, S_resolution=300,W_resolution=300,is_speed=False,have_max_value=True)
     sd.show_STC()

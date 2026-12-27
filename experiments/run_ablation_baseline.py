@@ -1,11 +1,11 @@
 """
-消融实验 + Baseline对比实验 (v2 — 复用原版训练基础设施)
+消融实验 + Baseline对比实验 (hpo — 复用原版训练基础设施)
 ========================================================
 消融: Full / No-Physics / No-Domain / No-Semi / No-Augment (×3 seeds)
 Baseline: ResNet-1D / SE-ResNet / Transformer / Traditional (×3 seeds)
 
-关键修复 (vs v1):
-- 直接复用 v1/train.py 的 build_combined_loader + train_one_epoch
+关键修复 (vs pgsn):
+- 直接复用 pgsn/train.py 的 build_combined_loader + train_one_epoch
 - simulation_ratio=0.5 域均衡采样
 - 文件日志 (experiments/results/run_YYYYMMDD_HHMMSS.log)
 - epochs=300, patience=15 (与原版一致)
@@ -30,15 +30,15 @@ import torch.nn as nn
 import torch.nn.functional as F
 import torch.optim as optim
 
-from v1.model import PhysicsGuidedSiameseNet
-from v1.config import TrainConfig
-from v1.dataset import preload_all_data_to_gpu
-from v1.loss import CombinedLoss, generate_pseudo_labels
-from v1.metrics import compute_auprc_norm
-from v1.lr_scheduler import create_scheduler
-from v1.noise_augmentation import AdvancedNoiseAugmentor
-from v1.evaluate import _load_well_data
-from v1.train import (build_combined_loader, train_one_epoch,
+from pgsn.model import PhysicsGuidedSiameseNet
+from pgsn.config import TrainConfig
+from pgsn.dataset import preload_all_data_to_gpu
+from pgsn.loss import CombinedLoss, generate_pseudo_labels
+from pgsn.metrics import compute_auprc_norm
+from pgsn.lr_scheduler import create_scheduler
+from pgsn.noise_augmentation import AdvancedNoiseAugmentor
+from pgsn.evaluate import _load_well_data
+from pgsn.train import (build_combined_loader, train_one_epoch,
                       validate_epoch, GPUTensorDataset)
 
 
@@ -284,11 +284,11 @@ def set_seed(seed):
 
 def train_model(model, gpu_data, config, device, use_semi=True, use_augment=True,
                 use_domain=True, max_epochs=300, patience=15, seed=42, logger=None):
-    """训练循环 — 直接复用 v1/train.py 的 build_combined_loader + train_one_epoch.
+    """训练循环 — 直接复用 pgsn/train.py 的 build_combined_loader + train_one_epoch.
 
-    注意: 种子必须在调用本函数之前 (创建模型之前) 设置, 与 v1/train.py 一致:
+    注意: 种子必须在调用本函数之前 (创建模型之前) 设置, 与 pgsn/train.py 一致:
     set_seed → 模型创建(消耗 RNG) → 训练(继续同一 RNG 流)。
-    若在此处重置种子会破坏与 v1 的逐位可复现性。
+    若在此处重置种子会破坏与 pgsn 的逐位可复现性。
     """
     n_labeled = gpu_data['x_train'].shape[0]
     n_unlabeled = gpu_data['x_unlabeled'].shape[0] if use_semi else 0
@@ -539,7 +539,7 @@ def main():
     TEST_WELLS = []
     EVAL_WELLS = VAL_WELLS + TEST_WELLS
 
-    data_root = os.path.join(PROJECT_ROOT, 'v1', 'Data')
+    data_root = os.path.join(PROJECT_ROOT, 'data')
     output_dir = os.path.join(PROJECT_ROOT, 'experiments', 'results')
     logger, log_file = setup_logger(output_dir)
 
@@ -587,8 +587,8 @@ def main():
             logger.info(f'  Seed {seed}...')
             t0 = time.time()
 
-            # 关键修复: 必须在模型创建之前固定种子 (与 v1/train.py 一致),
-            # 否则模型初始权重不受种子控制, 相同 seed 无法复现 v1 结果
+            # 关键修复: 必须在模型创建之前固定种子 (与 pgsn/train.py 一致),
+            # 否则模型初始权重不受种子控制, 相同 seed 无法复现 pgsn 结果
             set_seed(seed)
 
             num_domains = len(gpu_data['domain_map']) if ab_cfg['use_domain'] else 0

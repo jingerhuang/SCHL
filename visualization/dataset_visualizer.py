@@ -7,7 +7,7 @@
 - 数据统计信息
 - 成对数据对比
 
-绘图风格参考 k_f相关性检验/plot_shale_oil_waveform_kf.py:
+绘图风格参考 figures/plot_shale_oil_waveform_kf.py:
 Times New Roman / 刻度朝内 / 无图题 / 600 dpi TIF + 300 dpi PNG。
 """
 
@@ -51,7 +51,7 @@ class DatasetVisualizer:
         os.makedirs(save_dir, exist_ok=True)
 
         # 期刊风格全局绘图配置 (Times New Roman / 刻度朝内 / 无图题)
-        # 字号方案与 k_f相关性检验/plot_shale_oil_waveform_kf.py 一致:
+        # 字号方案与 figures/plot_shale_oil_waveform_kf.py 一致:
         # 基准 9 / 标签 11 / 刻度 9.5
         plt.rcParams.update({
             'font.family': 'serif',
