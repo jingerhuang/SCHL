@@ -76,10 +76,8 @@ SCHL/
 │   ├── lr_scheduler.py      #   cosine restarts with warm-up
 │   ├── noise_augmentation.py#   vectorised waveform augmentation
 │   └── compat.py            #   load checkpoints written by the earlier `v1/` layout
-├── notebooks/               # self-contained demos, runnable without the field data
-│   ├── 01_model_tour.ipynb
-│   ├── 02_synthetic_training_demo.ipynb
-│   └── 03_inference_profile_demo.ipynb
+├── notebooks/               # model demo (no data needed)
+│   └── 01_model_tour.ipynb
 ├── experiments/             # ablation + baselines (ResNet-1D, SE-ResNet, Transformer, energy-difference)
 ├── attribution/             # integrated gradients, Grad×Input, occlusion analysis
 ├── cross_validation/        # leave-one-well-out cross-validation and domain-shift analysis
@@ -167,14 +165,10 @@ python figures/k_f_correlation.py                            # k-f correlation a
 
 ## Notebooks
 
-The three notebooks under `notebooks/` demonstrate the model and the inference workflow on
-**synthetic** waveforms, so they run without any of the confidential data:
-
-| Notebook | What it shows |
-|---|---|
-| `01_model_tour.ipynb` | 8×400 → 56-channel physical prior layer → encoder → `ln f`; parameter count; loss terms |
-| `02_synthetic_training_demo.ipynb` | builds synthetic ordered pairs, trains a small PGSN with `CombinedLoss`, checks that `R > 1` is learnt |
-| `03_inference_profile_demo.ipynb` | single-signal inference over a synthetic well section: `f(z)` and the pre/post ratio `R(z)` |
+`notebooks/01_model_tour.ipynb` walks through the model without any data: default
+configuration, parameter count (557,217 encoder parameters), the 8 → 56-channel physics
+prior layer, the encoder output `ln f`, and the terms of `CombinedLoss`. Training and field
+evaluation are run with the scripts above on the data under `data/`.
 
 ## Data formats
 
