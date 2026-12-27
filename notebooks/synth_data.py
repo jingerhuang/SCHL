@@ -1,12 +1,16 @@
 """Synthetic waveforms and a tiny training loop for the demo notebooks.
 
 The notebooks must run without the confidential field/simulation data, so they
-use the simple surrogate below.  Each 8-channel record is a direct arrival
-(Gaussian-modulated cosine with a small receiver moveout) plus a coda that
-starts after the direct wave; the coda amplitude is proportional to a latent
-"heterogeneity level" ``h``.  Pairs with a larger ``h`` in ``x_b`` than in
-``x_a`` are positive, pairs with equal ``h`` are negative.  This reproduces the
-*ordered-pair* supervision of the paper, not its geophysics.
+use the simple surrogate below.
+
+Each 8-channel record is a direct arrival (Gaussian-modulated cosine with a
+small receiver moveout) plus a coda that starts after the direct wave.  All
+records share one fixed, normalised coda pattern, and the coda amplitude is
+proportional to a latent "heterogeneity level" ``h``.  A pair with larger ``h``
+in ``x_b`` than in ``x_a`` is positive; a pair with ``h_b = h_a`` is negative.
+This reproduces the *ordered-pair* supervision of the paper, not its
+geophysics: the model has to learn that the late-window (coda) energy is the
+quantity that changes.
 """
 from __future__ import annotations
 
@@ -14,6 +18,7 @@ import numpy as np
 import torch
 
 N_SAMPLES = 400
+N_CHANNELS = 8
 
 
 def _direct_wave(n=N_SAMPLES, t0=40.0, f=0.045, sigma=11.0):
@@ -22,7 +27,9 @@ def _direct_wave(n=N_SAMPLES, t0=40.0, f=0.045, sigma=11.0):
 
 
 def _coda(n=N_SAMPLES, rng=None, start=95, stop=390, smooth=13):
-    """Windowed, smoothed noise between ``start`` and ``stop`` (unit RMS)."""
+    """Windowed, smoothed noise (unit RMS) between ``start`` and ``stop``."""
+    if rng is None:
+        rng = np.random.default_rng(0)
     x = rng.standard_normal(n).astype(np.float32)
     win = np.hanning(smooth)
     win /= win.sum()
@@ -36,35 +43,42 @@ def _coda(n=N_SAMPLES, rng=None, start=95, stop=390, smooth=13):
     return x / rms
 
 
-def make_record(h: float, rng=None, n_ch: int = 8, n=N_SAMPLES, noise: float = 0.01,
-                coda=None) -> np.ndarray:
-    """Return one ``(n_ch, n)`` float32 record at heterogeneity level ``h``.
+def fixed_coda(seed: int = 0, n_ch: int = N_CHANNELS, n: int = N_SAMPLES) -> np.ndarray:
+    """One shared ``(n_ch, n)`` coda pattern (unit RMS per channel)."""
+    rng = np.random.default_rng(seed)
+    return np.stack([_coda(n, rng) for _ in range(n_ch)])
 
-    ``coda`` (shape ``(n_ch, n)``) can be supplied to share the scatterer
-    realisation between the two records of a pair.
-    """
+
+def make_record(h: float, rng=None, n_ch: int = N_CHANNELS, n: int = N_SAMPLES,
+                noise: float = 0.02, coda=None) -> np.ndarray:
+    """Return one ``(n_ch, n)`` float32 record at heterogeneity level ``h``."""
     base = _direct_wave(n)
-    rec = np.zeros((n_ch, n), dtype=np.float32)
     if coda is None:
-        coda = np.stack([_coda(n, rng) for _ in range(n_ch)])
+        coda = fixed_coda(0, n_ch, n)
+    rec = np.zeros((n_ch, n), dtype=np.float32)
     for ch in range(n_ch):
-        d = np.roll(base, ch * 2)                       # small receiver moveout
+        d = np.roll(base, ch * 2)                           # small receiver moveout
         nz = noise * rng.standard_normal(n).astype(np.float32) if rng is not None else 0.0
         rec[ch] = d + h * coda[ch] + nz
     return rec
 
 
-def make_pairs(n_pairs: int, seed: int = 0, n_ch: int = 8, noise: float = 0.01):
-    """Return ``(pre, post, labels)`` arrays with ``(N, n_ch, 400)`` waveforms."""
+def make_pairs(n_pairs: int, seed: int = 0, n_ch: int = N_CHANNELS,
+               noise: float = 0.02, coda=None):
+    """Return ``(pre, post, labels)`` with shapes ``(N, n_ch, 400)``.
+
+    Positive pair: ``h_b = h_a + U(0.3, 0.5)``; negative pair: ``h_b = h_a``.
+    """
     rng = np.random.default_rng(seed)
+    if coda is None:
+        coda = fixed_coda(0, n_ch)
     pre = np.zeros((n_pairs, n_ch, N_SAMPLES), dtype=np.float32)
     post = np.zeros((n_pairs, n_ch, N_SAMPLES), dtype=np.float32)
     labels = np.zeros(n_pairs, dtype=np.float32)
     for i in range(n_pairs):
-        coda = np.stack([_coda(N_SAMPLES, rng) for _ in range(n_ch)])
         if i % 2 == 0:  # positive: heterogeneity increases
-            ha = rng.uniform(0.05, 0.45)
-            hb = ha + rng.uniform(0.20, 0.45)
+            ha = rng.uniform(0.05, 0.40)
+            hb = ha + rng.uniform(0.30, 0.50)
             labels[i] = 1.0
         else:           # negative: unchanged heterogeneity
             ha = rng.uniform(0.05, 0.95)
@@ -75,9 +89,9 @@ def make_pairs(n_pairs: int, seed: int = 0, n_ch: int = 8, noise: float = 0.01):
     return pre, post, labels
 
 
-def train_tiny(model, criterion, pre, post, labels, epochs: int = 60, batch_size: int = 32,
-               lr: float = 3e-3, device: str = "cpu", seed: int = 0):
-    """Short CPU training loop on the synthetic pairs. Returns per-epoch loss list."""
+def train_tiny(model, criterion, pre, post, labels, epochs: int = 50, batch_size: int = 128,
+               lr: float = 1e-3, device: str = "cpu", seed: int = 0):
+    """Short training loop on the synthetic pairs. Returns per-epoch loss list."""
     torch.manual_seed(seed)
     model.to(device).train()
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-3)
