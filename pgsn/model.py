@@ -267,6 +267,11 @@ class SharedEncoder(nn.Module):
 
     def forward(self, x, return_features=False):
         """x: (B,8,400) → (B,1) log_f. When return_features=True, also return pooled_feat."""
+        # Input normalization: max|x| = 1, matching the training-time PhysicsGuidedSiameseNet
+        # (per sample and time step, the largest |amplitude| across the 8 channels is the scaling
+        # factor). Training fed normalized waveforms to SharedEncoder, so inference must do the same.
+        x_abs_max = torch.abs(x).max(dim=1, keepdim=True)[0]   # (B, 1, L)
+        x = x / (x_abs_max + 1e-8)
         x = self.extractor(x)
         x = self.stem(x)                              # (B, encoder_dim, 400)
         x = x + self.position_embedding               # (B, encoder_dim, 400)
