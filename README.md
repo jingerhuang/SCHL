@@ -76,8 +76,9 @@ SCHL/
 │   ├── lr_scheduler.py      #   cosine restarts with warm-up
 │   ├── noise_augmentation.py#   vectorised waveform augmentation
 │   └── compat.py            #   load checkpoints written by the earlier `v1/` layout
-├── notebooks/               # model demo (no data needed)
-│   └── 01_model_tour.ipynb
+├── notebooks/               # model demo + one-simulation-combination example
+│   ├── 01_model_tour.ipynb
+│   └── 02_simulation_example.ipynb
 ├── experiments/             # ablation + baselines (ResNet-1D, SE-ResNet, Transformer, energy-difference)
 ├── attribution/             # integrated gradients, Grad×Input, occlusion analysis
 ├── cross_validation/        # leave-one-well-out cross-validation and domain-shift analysis
@@ -97,7 +98,10 @@ SCHL/
 ## Data
 
 The field logging data are proprietary and are not distributed; simulated data are available
-from the corresponding author on reasonable request. In brief:
+from the corresponding author on reasonable request. **One simulation combination — shale
+saturated with natural gas, all 11 heterogeneity levels — is included** under
+`data/preprocess/simulation/页岩_天然气/` for testing (see `notebooks/02_simulation_example.ipynb`).
+In brief:
 
 - **Simulation**: 8 lithologies × 4 pore fluids = 32 combinations, 11 equally spaced
   prescribed heterogeneity levels `k = 0…1` per combination (`k = 0` is homogeneous).
@@ -165,10 +169,14 @@ python figures/k_f_correlation.py                            # k-f correlation a
 
 ## Notebooks
 
-`notebooks/01_model_tour.ipynb` walks through the model without any data: default
-configuration, parameter count (557,217 encoder parameters), the 8 → 56-channel physics
-prior layer, the encoder output `ln f`, and the terms of `CombinedLoss`. Training and field
-evaluation are run with the scripts above on the data under `data/`.
+- `notebooks/01_model_tour.ipynb` — model walk-through (no data): default configuration,
+  parameter count (557,217 encoder parameters), the 8 → 56-channel physics prior layer, the
+  encoder output `ln f`, and the terms of `CombinedLoss`.
+- `notebooks/02_simulation_example.ipynb` — the included simulation example (shale–natural
+  gas, 11 heterogeneity levels): array records at different `k` and the late-window (coda)
+  energy versus `k`.
+
+Training and field evaluation are run with the scripts above on the data under `data/`.
 
 ## Data formats
 

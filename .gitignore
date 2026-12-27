@@ -103,5 +103,11 @@ calibration/
 *.csv
 *.xtf
 
+# one redistributable simulation example: shale-gas combination, 11 k levels
+!data/preprocess/
+!data/preprocess/simulation/
+!data/preprocess/simulation/页岩_天然气/
+!data/preprocess/simulation/页岩_天然气/*.npy
+
 # docs scratch
 .docx_work/

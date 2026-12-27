@@ -1,11 +1,27 @@
 # Data
 
-The datasets are **not** included in this repository.
+The datasets are **not** redistributed in full. One simulation combination is included as
+a runnable example (see "Included example" below); the rest is available only as described
+here.
 
 * **Field data** (dipole array acoustic waveforms, pre-/post-fracturing) are proprietary and
   cannot be released. Well names are anonymised as `X1`–`X7`.
-- **Simulated data** (32 lithology–fluid combinations × 11 prescribed heterogeneity levels)
+* **Simulated data** (32 lithology–fluid combinations × 11 prescribed heterogeneity levels)
   are available from the corresponding author on reasonable request.
+
+## Included example
+
+One simulation combination — shale saturated with natural gas (`页岩_天然气`), all 11
+prescribed heterogeneity levels — is included so that the repository can be tested:
+
+```
+data/preprocess/simulation/页岩_天然气/页岩_天然气_0.0.npy … 页岩_天然气_1.0.npy
+```
+
+Each file is an `8 × 400` array (8 receivers × 400 samples at 36 µs; samples after index 221
+are zero padding). This is the preprocessed waveform produced from the raw
+`页岩_天然气_<k>.csv`. `notebooks/02_simulation_example.ipynb` works on this bundle; the
+other 31 combinations are not distributed.
 
 ## Expected layout
 
